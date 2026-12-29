@@ -1,11 +1,13 @@
 <div align="center">
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+  <img width="300" alt="iDve Logo" src="https://drive.google.com/uc?export=view&id=1T6SisRDOTprruKf9M5ni8cjBHkCcU8nJ" />
+  <br />
+  <img width="420" alt="Identidad Digital Venezolana" src="https://drive.google.com/uc?export=view&id=1BGcxdryzV41nO3mP7Q1oJcYxTHCidtxk" />
 
-  <h1>Built with AI Studio</h2>
+  <h1>iDve</h1>
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+  <p>Billetera de Documentos y Pagos Rápidos con bloqueo individual por documento, validación biométrica, Google Sign-In y enlace directo a Pago Móvil a tasa BCV.</p>
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+  <a href="TU_ENLACE_AQUI">Abrir aplicación</a>
 
 </div>
