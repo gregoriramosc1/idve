@@ -15,7 +15,7 @@
   </a>
   &nbsp;&nbsp;&nbsp;&nbsp;
   <a href="https://aid-file.ai.studio/f/6EB08-74275">
-    <img width="36" alt="Descargar desde Aid-File" src="https://ais-dev-imi4hlwokicunujph2eqwr-844062994070.us-east1.run.app/assets/aistudio/image_3a1d9adb.png" />
+    <img width="36" alt="Descargar desde Aid-File" src="<img width="512" height="512" alt="AidFile" src="https://github.com/user-attachments/assets/46cc8b2e-d813-4731-9c5a-2d42fb3b7e9c" />" />
   </a>
 
   <br /><br />
