@@ -4,7 +4,15 @@
 
   <p>Billetera de Documentos y Pagos Rápidos con bloqueo individual por documento, validación biométrica, Google Sign-In y enlace directo a Pago Móvil a tasa BCV.</p>
 
-  <a href="TU_ENLACE_AQUI">Abrir aplicación</a>
+  <h3>Descargar aplicación</h3>
+
+  <a href="https://drive.google.com/file/d/1FQVe63qcTlQ91DGxhlJTLEdZOAgRrVA0/view?usp=drive_link">
+    <img width="36" alt="Descargar desde Google Drive" src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSrsBBRUX0WzH8WNhGg--jblq1gEXBUFcc-VEOSTmXM4g&s=10" />
+  </a>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://www.mediafire.com/file/2j8uyxk7s0td7rq/iDve.apk/file">
+    <img width="36" alt="Descargar desde MediaFire" src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRTFpCr36mmvLxb8qBPsSpO4aoMEpF082gxJnSX5aNqHg&s=10" />
+  </a>
 
   <br /><br />
 
