@@ -13,6 +13,10 @@
   <a href="https://www.mediafire.com/file/2j8uyxk7s0td7rq/iDve.apk/file">
     <img width="36" alt="Descargar desde MediaFire" src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRTFpCr36mmvLxb8qBPsSpO4aoMEpF082gxJnSX5aNqHg&s=10" />
   </a>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://aid-file.ai.studio/f/6EB08-74275">
+    <img width="36" alt="Descargar desde Aid-File" src="https://ais-dev-imi4hlwokicunujph2eqwr-844062994070.us-east1.run.app/assets/aistudio/image_3a1d9adb.png" />
+  </a>
 
   <br /><br />
 
