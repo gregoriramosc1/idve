@@ -6,4 +6,12 @@
 
   <a href="TU_ENLACE_AQUI">Abrir aplicación</a>
 
+  <br /><br />
+
+  <a href="https://www.virustotal.com/gui/file/9171a21c49c7ccf4a5b14f378b4710a1c0654e3009268689211f471539aa5d7d">
+    <img width="32" alt="Verificar en VirusTotal" src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQjxRc8y343cRJm0jXe0Xrj3uqSs2IJNdGOB2n1o_qFyw&s" />
+    <br />
+    <sub>Verificar en VirusTotal</sub>
+  </a>
+
 </div>
