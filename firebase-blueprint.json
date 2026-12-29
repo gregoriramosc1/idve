@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and application preferences for Idgital.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID matching path userId."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name synced from Google Sign-In."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email synced from Google Sign-In."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["LIGHT", "DARK", "SYSTEM"],
+          "description": "Selected visual theme mode."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["ES", "EN"],
+          "description": "Selected UI language."
+        },
+        "dynamicColorEnabled": {
+          "type": "boolean",
+          "description": "Whether Material You dynamic colors are enabled on Android 12+."
+        },
+        "appLockEnabled": {
+          "type": "boolean",
+          "description": "Whether biometric or PIN lock is required on app launch."
+        },
+        "documentLockDefault": {
+          "type": "boolean",
+          "description": "Whether newly created documents are individually locked by default."
+        },
+        "screenshotProtectionEnabled": {
+          "type": "boolean",
+          "description": "Whether FLAG_SECURE blocks screenshots in locked document mode."
+        },
+        "autoSyncBcv": {
+          "type": "boolean",
+          "description": "Whether BCV exchange rates auto-sync on app open."
+        },
+        "customBcvUsdRate": {
+          "type": "number",
+          "description": "Optional manual override for USD to VES BCV rate."
+        },
+        "customBcvEurRate": {
+          "type": "number",
+          "description": "Optional manual override for EUR to VES BCV rate."
+        },
+        "pinHash": {
+          "type": "string",
+          "description": "Optional salted SHA-256 hash of user backup PIN."
+        },
+        "pinSalt": {
+          "type": "string",
+          "description": "Optional random hex salt for backup PIN hash."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "themeMode",
+        "language",
+        "dynamicColorEnabled",
+        "appLockEnabled",
+        "documentLockDefault",
+        "screenshotProtectionEnabled",
+        "autoSyncBcv",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DigitalDocument": {
+      "title": "DigitalDocument",
+      "description": "A user-stored digital ID or verifiable document (RIF, INTT license/title, degree, professional credential).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase UID." },
+        "title": { "type": "string", "description": "Document display title." },
+        "category": {
+          "type": "string",
+          "enum": ["RIF", "LICENCIA", "VEHICULO", "ACADEMICO", "GREMIAL", "CEDULA", "OTRO"]
+        },
+        "documentNumber": { "type": "string", "description": "Official document identifier." },
+        "holderName": { "type": "string", "description": "Full name on document." },
+        "issuer": { "type": "string", "description": "Issuing authority (e.g., SENIAT, INTT, MPPS)." },
+        "issueDate": { "type": "string", "description": "Issue date label." },
+        "expiryDate": { "type": "string", "description": "Expiry date label (empty for RIF)." },
+        "lastUpdatedDate": { "type": "string", "description": "Optional last updated date (used by RIF instead of expiry date)." },
+        "verificationUrl": { "type": "string", "description": "Optional official verification URL." },
+        "qrPayload": { "type": "string", "description": "Payload encoded in the scannable QR code." },
+        "notes": { "type": "string", "description": "Optional user notes." },
+        "attachmentUri": { "type": "string", "description": "Optional local SAF/PhotoPicker URI." },
+        "attachmentName": { "type": "string", "description": "Optional attachment display filename." },
+        "attachmentMimeType": { "type": "string", "description": "Optional MIME type." },
+        "locked": { "type": "boolean", "description": "Whether document requires individual biometric/PIN unlock." },
+        "accentKey": {
+          "type": "string",
+          "enum": ["NAVY", "EMERALD", "AMBER", "SLATE", "CRIMSON", "INDIGO"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "title",
+        "category",
+        "documentNumber",
+        "holderName",
+        "issuer",
+        "issueDate",
+        "expiryDate",
+        "verificationUrl",
+        "qrPayload",
+        "notes",
+        "locked",
+        "accentKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentMethod": {
+      "title": "PaymentMethod",
+      "description": "Saved Venezuelan Pago Móvil or bank transfer account for fast sharing and payments.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "alias": { "type": "string" },
+        "methodType": { "type": "string", "enum": ["PAGO_MOVIL", "TRANSFERENCIA"] },
+        "bankCode": { "type": "string" },
+        "bankName": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "taxId": { "type": "string" },
+        "accountNumber": { "type": "string" },
+        "holderName": { "type": "string" },
+        "primaryMethod": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "alias",
+        "methodType",
+        "bankCode",
+        "bankName",
+        "phoneNumber",
+        "taxId",
+        "accountNumber",
+        "holderName",
+        "primaryMethod",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentLog": {
+      "title": "PaymentLog",
+      "description": "Calculated BCV fee, fine, or renewal payment log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "concept": { "type": "string" },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "VES"] },
+        "originalAmount": { "type": "number" },
+        "bcvRate": { "type": "number" },
+        "amountVes": { "type": "number" },
+        "bankCode": { "type": "string" },
+        "bankName": { "type": "string" },
+        "reference": { "type": "string" },
+        "status": { "type": "string", "enum": ["PREPARADO", "CONFIRMADO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "concept",
+        "currency",
+        "originalAmount",
+        "bcvRate",
+        "amountVes",
+        "bankCode",
+        "bankName",
+        "reference",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ParcelShipment": {
+      "title": "ParcelShipment",
+      "description": "Saved Venezuelan courier parcel tracking guide with reminder preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "carrier": { "type": "string", "enum": ["MRW", "ZOOM", "TEALCA", "DOMESA", "LIBERTY_EXPRESS", "OTRO"] },
+        "carrierName": { "type": "string" },
+        "trackingNumber": { "type": "string" },
+        "description": { "type": "string" },
+        "origin": { "type": "string" },
+        "destination": { "type": "string" },
+        "status": { "type": "string", "enum": ["REGISTRADO", "EN_TRANSITO", "EN_AGENCIA", "ENTREGADO", "NOVEDAD"] },
+        "trackingUrl": { "type": "string" },
+        "reminderEnabled": { "type": "boolean" },
+        "reminderIntervalHours": { "type": "integer", "enum": [6, 12, 24, 48] },
+        "notes": { "type": "string" },
+        "lastCheckedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "carrier",
+        "carrierName",
+        "trackingNumber",
+        "description",
+        "origin",
+        "destination",
+        "status",
+        "trackingUrl",
+        "reminderEnabled",
+        "reminderIntervalHours",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile and settings document isolated by Firebase UID."
+    },
+    "/users/{userId}/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/DigitalDocument" },
+      "description": "Per-user digital documents and verifiable IDs."
+    },
+    "/users/{userId}/paymentMethods/{methodId}": {
+      "schema": { "$ref": "#/entities/PaymentMethod" },
+      "description": "Per-user saved Pago Móvil and bank transfer methods."
+    },
+    "/users/{userId}/paymentLogs/{logId}": {
+      "schema": { "$ref": "#/entities/PaymentLog" },
+      "description": "Per-user calculated BCV payment records."
+    },
+    "/users/{userId}/shipments/{shipmentId}": {
+      "schema": { "$ref": "#/entities/ParcelShipment" },
+      "description": "Per-user saved parcel tracking guides and reminder settings."
+    }
+  }
+}

@@ -1,0 +1,706 @@
+package com.example.util
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.graphics.PointF
+import android.media.ExifInterface
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+data class DocumentQuad(
+    val topLeft: PointF,
+    val topRight: PointF,
+    val bottomRight: PointF,
+    val bottomLeft: PointF
+)
+
+data class ProcessedDocumentScan(
+    val persistedAttachment: PersistedAttachment?,
+    val originalAttachment: PersistedAttachment?,
+    val aiBitmap: Bitmap,
+    val previewBitmap: Bitmap,
+    val originalPreviewBitmap: Bitmap,
+    val wasCropped: Boolean,
+    val outputWidth: Int,
+    val outputHeight: Int
+)
+
+/**
+ * Reliable, distortion-free Kotlin/Android document cropper and quality optimizer.
+ *
+ * Uses axis-aligned row/column density projection instead of aggressive perspective skewing so
+ * centered photos of ID cards (like Cédula de Identidad) or paper documents (RIF) are NEVER
+ * warped diagonally by shadows, rounded corners, fingers, or background clutter.
+ */
+object DocumentImageProcessor {
+    private const val TAG = "DocumentImageProcessor"
+    private const val ATTACHMENTS_DIR = "attachments"
+    private const val ANALYSIS_MAX_EDGE = 320
+    private const val MAX_DECODE_EDGE = 2400
+    private const val MAX_SAVED_EDGE = 2048
+    private const val MAX_AI_EDGE = 1600
+    private const val MAX_PREVIEW_EDGE = 720
+    private const val JPEG_QUALITY = 95
+
+    suspend fun processScannedDocument(
+        context: Context,
+        sourceUri: Uri,
+        suggestedName: String? = null
+    ): ProcessedDocumentScan? = withContext(Dispatchers.IO) {
+        val highRes = decodeHighResBitmap(context, sourceUri, MAX_DECODE_EDGE) ?: return@withContext null
+        try {
+            val savedOriginal = scaleDownIfNeeded(highRes, MAX_SAVED_EDGE).let { scaled ->
+                val saved = saveHighQualityJpeg(context, scaled, suggestedName, suffix = "orig")
+                if (scaled !== highRes) scaled.recycle()
+                saved
+            }
+
+            val (cropped, wasCropped) = cropAndAdaptBitmap(highRes)
+            val enhanced = enhanceDocumentQuality(cropped)
+            if (enhanced !== cropped && cropped !== highRes) {
+                cropped.recycle()
+            }
+
+            val finalSaved = scaleDownIfNeeded(enhanced, MAX_SAVED_EDGE)
+            if (finalSaved !== enhanced && enhanced !== highRes) {
+                enhanced.recycle()
+            }
+
+            val savedCropped = if (wasCropped) {
+                saveHighQualityJpeg(context, finalSaved, suggestedName, suffix = "escaneado")
+            } else {
+                saveHighQualityJpeg(context, finalSaved, suggestedName, suffix = "doc")
+            }
+
+            // Use the clean, upright cropped photo (or full photo when framing is already tight)
+            // at higher resolution (1600px) so fine ID card text reads accurately!
+            val aiBitmap = scaleDownIfNeeded(finalSaved, MAX_AI_EDGE).let {
+                if (it === finalSaved) it.copy(it.config ?: Bitmap.Config.ARGB_8888, false) else it
+            }
+            val previewBitmap = scaleDownIfNeeded(finalSaved, MAX_PREVIEW_EDGE).let {
+                if (it === finalSaved) it.copy(it.config ?: Bitmap.Config.ARGB_8888, false) else it
+            }
+            val originalPreviewBitmap = scaleDownIfNeeded(highRes, MAX_PREVIEW_EDGE).let {
+                if (it === highRes) it.copy(it.config ?: Bitmap.Config.ARGB_8888, false) else it
+            }
+
+            val width = finalSaved.width
+            val height = finalSaved.height
+            if (finalSaved !== highRes) finalSaved.recycle()
+            highRes.recycle()
+
+            ProcessedDocumentScan(
+                persistedAttachment = savedCropped ?: savedOriginal,
+                originalAttachment = savedOriginal,
+                aiBitmap = aiBitmap,
+                previewBitmap = previewBitmap,
+                originalPreviewBitmap = originalPreviewBitmap,
+                wasCropped = wasCropped,
+                outputWidth = width,
+                outputHeight = height
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed processing scanned document from $sourceUri", e)
+            runCatching { highRes.recycle() }
+            null
+        }
+    }
+
+    /**
+     * Rotates an existing saved document image 90 degrees clockwise and persists a crisp copy.
+     */
+    suspend fun rotateSavedAttachment90(
+        context: Context,
+        attachmentUri: String,
+        displayName: String?
+    ): Pair<PersistedAttachment, Bitmap>? = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(attachmentUri)
+        val bmp = decodeHighResBitmap(context, uri, MAX_SAVED_EDGE) ?: return@withContext null
+        try {
+            val matrix = Matrix().apply { postRotate(90f) }
+            val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+            if (rotated !== bmp) bmp.recycle()
+            val saved = saveHighQualityJpeg(context, rotated, displayName, suffix = "rot")
+                ?: run {
+                    rotated.recycle()
+                    return@withContext null
+                }
+            val preview = scaleDownIfNeeded(rotated, MAX_PREVIEW_EDGE).let {
+                if (it === rotated) it.copy(it.config ?: Bitmap.Config.ARGB_8888, false) else it
+            }
+            rotated.recycle()
+            saved to preview
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed rotating attachment $attachmentUri", e)
+            runCatching { bmp.recycle() }
+            null
+        }
+    }
+
+    /**
+     * Fast distortion-free auto-crop + gentle enhancement producing a crisp bitmap for OCR/AI.
+     */
+    suspend fun processBitmapForAi(context: Context, sourceUri: Uri): Bitmap? =
+        withContext(Dispatchers.IO) {
+            val highRes = decodeHighResBitmap(context, sourceUri, 2000) ?: return@withContext null
+            try {
+                val (cropped, _) = cropAndAdaptBitmap(highRes)
+                val enhanced = enhanceDocumentQuality(cropped)
+                if (enhanced !== cropped && cropped !== highRes) cropped.recycle()
+                val aiBitmap = scaleDownIfNeeded(enhanced, MAX_AI_EDGE)
+                if (aiBitmap !== enhanced && enhanced !== highRes) enhanced.recycle()
+                if (aiBitmap !== highRes) highRes.recycle()
+                aiBitmap
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed auto-cropping bitmap for AI", e)
+                highRes
+            }
+        }
+
+    /**
+     * Crops strictly to an upright axis-aligned rectangle around the document body.
+     * NEVER applies diagonal perspective twisting so centered photos remain completely straight.
+     * Returns (bitmap, wasCropped).
+     */
+    fun cropAndAdaptBitmap(source: Bitmap): Pair<Bitmap, Boolean> {
+        val rect = detectDocumentRect(source)
+        if (rect != null) {
+            val cropW = rect.width()
+            val cropH = rect.height()
+            if (cropW >= 64 && cropH >= 64 && cropW <= source.width && cropH <= source.height) {
+                val cropped = Bitmap.createBitmap(source, rect.left, rect.top, cropW, cropH)
+                return cropped to true
+            }
+        }
+        val trimmed = trimUniformMargins(source)
+        return if (trimmed != null) {
+            trimmed to true
+        } else {
+            source to false
+        }
+    }
+
+    /**
+     * Detects an upright bounding rectangle around the primary document object using border
+     * background segmentation + robust row/column density projection (resistant to fingers,
+     * shadows, and rounded corners). Returns null if the frame is already tight or ambiguous.
+     */
+    fun detectDocumentRect(source: Bitmap): android.graphics.Rect? {
+        if (source.width < 80 || source.height < 80) return null
+
+        val scale = min(1f, ANALYSIS_MAX_EDGE.toFloat() / max(source.width, source.height).toFloat())
+        val aw = max(32, (source.width * scale).roundToInt())
+        val ah = max(32, (source.height * scale).roundToInt())
+        val small = if (aw == source.width && ah == source.height) {
+            source
+        } else {
+            Bitmap.createScaledBitmap(source, aw, ah, true)
+        }
+
+        val total = aw * ah
+        val pixels = IntArray(total)
+        small.getPixels(pixels, 0, aw, 0, 0, aw, ah)
+        if (small !== source) small.recycle()
+
+        // 1. Estimate border background color from outer 5% ring
+        val band = max(2, (min(aw, ah) * 0.05f).roundToInt())
+        var sumR = 0.0
+        var sumG = 0.0
+        var sumB = 0.0
+        var count = 0
+        for (y in 0 until ah) {
+            for (x in 0 until aw) {
+                if (x < band || x >= aw - band || y < band || y >= ah - band) {
+                    val p = pixels[y * aw + x]
+                    sumR += (p ushr 16) and 0xFF
+                    sumG += (p ushr 8) and 0xFF
+                    sumB += p and 0xFF
+                    count++
+                }
+            }
+        }
+        if (count == 0) return null
+        val meanR = sumR / count
+        val meanG = sumG / count
+        val meanB = sumB / count
+
+        var sumDistSq = 0.0
+        for (y in 0 until ah) {
+            for (x in 0 until aw) {
+                if (x < band || x >= aw - band || y < band || y >= ah - band) {
+                    val p = pixels[y * aw + x]
+                    val dr = ((p ushr 16) and 0xFF) - meanR
+                    val dg = ((p ushr 8) and 0xFF) - meanG
+                    val db = (p and 0xFF) - meanB
+                    sumDistSq += dr * dr + dg * dg + db * db
+                }
+            }
+        }
+        val borderStd = sqrt(sumDistSq / count)
+        // If border is super chaotic/textured (e.g. cluttered scene or fingers across border),
+        // don't risk chopping off real document content!
+        if (borderStd > 58.0) return null
+
+        val bgThreshold = (borderStd * 2.2 + 28.0).coerceIn(30.0, 90.0)
+
+        // 2. Flood-fill background pixels starting from outer border
+        val isBgCandidate = BooleanArray(total)
+        for (i in 0 until total) {
+            val p = pixels[i]
+            val dr = ((p ushr 16) and 0xFF) - meanR
+            val dg = ((p ushr 8) and 0xFF) - meanG
+            val db = (p and 0xFF) - meanB
+            isBgCandidate[i] = sqrt(dr * dr + dg * dg + db * db) < bgThreshold
+        }
+
+        val isOuterBg = BooleanArray(total)
+        val queue = IntArray(total)
+        var head = 0
+        var tail = 0
+        fun enqueue(x: Int, y: Int) {
+            val pos = y * aw + x
+            if (!isOuterBg[pos] && isBgCandidate[pos]) {
+                isOuterBg[pos] = true
+                queue[tail++] = pos
+            }
+        }
+        for (x in 0 until aw) {
+            enqueue(x, 0)
+            enqueue(x, ah - 1)
+        }
+        for (y in 0 until ah) {
+            enqueue(0, y)
+            enqueue(aw - 1, y)
+        }
+        while (head < tail) {
+            val pos = queue[head++]
+            val x = pos % aw
+            val y = pos / aw
+            if (x > 0) enqueue(x - 1, y)
+            if (x < aw - 1) enqueue(x + 1, y)
+            if (y > 0) enqueue(x, y - 1)
+            if (y < ah - 1) enqueue(x, y + 1)
+        }
+
+        // 3. Find largest connected foreground component (the document body)
+        val visited = BooleanArray(total)
+        var bestComponent: IntArray? = null
+        var bestSize = 0
+        val compQueue = IntArray(total)
+
+        for (start in 0 until total) {
+            if (isOuterBg[start] || visited[start]) continue
+            var cHead = 0
+            var cTail = 0
+            visited[start] = true
+            compQueue[cTail++] = start
+            while (cHead < cTail) {
+                val pos = compQueue[cHead++]
+                val x = pos % aw
+                val y = pos / aw
+                if (x > 0 && !isOuterBg[pos - 1] && !visited[pos - 1]) {
+                    visited[pos - 1] = true
+                    compQueue[cTail++] = pos - 1
+                }
+                if (x < aw - 1 && !isOuterBg[pos + 1] && !visited[pos + 1]) {
+                    visited[pos + 1] = true
+                    compQueue[cTail++] = pos + 1
+                }
+                if (y > 0 && !isOuterBg[pos - aw] && !visited[pos - aw]) {
+                    visited[pos - aw] = true
+                    compQueue[cTail++] = pos - aw
+                }
+                if (y < ah - 1 && !isOuterBg[pos + aw] && !visited[pos + aw]) {
+                    visited[pos + aw] = true
+                    compQueue[cTail++] = pos + aw
+                }
+            }
+            if (cTail > bestSize) {
+                bestSize = cTail
+                bestComponent = compQueue.copyOf(cTail)
+            }
+        }
+
+        val component = bestComponent ?: return null
+        val areaRatio = bestSize.toFloat() / total.toFloat()
+        // Reject tiny noise blobs or images already tightly framed around the document
+        if (areaRatio < 0.16f || areaRatio > 0.88f) return null
+
+        // 4. Compute row/column density of ONLY the main component to ignore thin protruding
+        // artifacts (like a fingertip, lanyard, or shadow tail)
+        val rowCounts = IntArray(ah)
+        val colCounts = IntArray(aw)
+        var rawMinX = aw
+        var rawMaxX = 0
+        var rawMinY = ah
+        var rawMaxY = 0
+        for (pos in component) {
+            val x = pos % aw
+            val y = pos / aw
+            colCounts[x]++
+            rowCounts[y]++
+            if (x < rawMinX) rawMinX = x
+            if (x > rawMaxX) rawMaxX = x
+            if (y < rawMinY) rawMinY = y
+            if (y > rawMaxY) rawMaxY = y
+        }
+        val rawW = (rawMaxX - rawMinX + 1).coerceAtLeast(1)
+        val rawH = (rawMaxY - rawMinY + 1).coerceAtLeast(1)
+
+        // Require meaningful density (at least 18% of component span) to mark a true document edge
+        val rowEdgeThreshold = max(3, (rawW * 0.18f).roundToInt())
+        val colEdgeThreshold = max(3, (rawH * 0.18f).roundToInt())
+
+        var minY = rawMinY
+        while (minY < rawMaxY && rowCounts[minY] < rowEdgeThreshold) minY++
+        var maxY = rawMaxY
+        while (maxY > minY && rowCounts[maxY] < rowEdgeThreshold) maxY--
+        var minX = rawMinX
+        while (minX < rawMaxX && colCounts[minX] < colEdgeThreshold) minX++
+        var maxX = rawMaxX
+        while (maxX > minX && colCounts[maxX] < colEdgeThreshold) maxX--
+
+        val rectW = maxX - minX + 1
+        val rectH = maxY - minY + 1
+        if (rectW < aw * 0.28f || rectH < ah * 0.25f) return null
+
+        // Verify the detected bounding box is genuinely rectangular/solid (>= 68% filled)
+        val fillRatio = bestSize.toFloat() / (rectW * rectH).coerceAtLeast(1).toFloat()
+        if (fillRatio < 0.68f) return null
+
+        // Sanity-check aspect ratio (cards ~1.58, A4/Letter ~1.41, narrow slips up to 2.8)
+        val aspect = max(rectW, rectH).toFloat() / max(1, min(rectW, rectH)).toFloat()
+        if (aspect > 2.85f) return null
+
+        // Convert back to full source coordinates with generous safety margin so edge dates
+        // (like Cédula F. VENCIMIENTO near the bottom) are never clipped
+        val invX = source.width.toFloat() / aw.toFloat()
+        val invY = source.height.toFloat() / ah.toFloat()
+        val padX = (rectW * invX * 0.05f).roundToInt().coerceAtLeast(8)
+        val padY = (rectH * invY * 0.06f).roundToInt().coerceAtLeast(10)
+
+        val left = (minX * invX - padX).roundToInt().coerceIn(0, source.width - 1)
+        val top = (minY * invY - padY).roundToInt().coerceIn(0, source.height - 1)
+        val right = ((maxX + 1) * invX + padX).roundToInt().coerceIn(left + 1, source.width)
+        val bottom = ((maxY + 1) * invY + padY).roundToInt().coerceIn(top + 1, source.height)
+
+        val keptArea = ((right - left).toLong() * (bottom - top).toLong()).toFloat() /
+            (source.width.toLong() * source.height.toLong()).toFloat()
+        // Only crop when at least 8% of excess border was cleanly removed
+        if (keptArea > 0.92f || keptArea < 0.16f) return null
+
+        return android.graphics.Rect(left, top, right, bottom)
+    }
+
+    /**
+     * Retained for API compatibility: returns the 4 corners of the safe axis-aligned document rect.
+     */
+    fun detectDocumentQuad(source: Bitmap): DocumentQuad? {
+        val r = detectDocumentRect(source) ?: return null
+        return DocumentQuad(
+            topLeft = PointF(r.left.toFloat(), r.top.toFloat()),
+            topRight = PointF(r.right.toFloat(), r.top.toFloat()),
+            bottomRight = PointF(r.right.toFloat(), r.bottom.toFloat()),
+            bottomLeft = PointF(r.left.toFloat(), r.bottom.toFloat())
+        )
+    }
+
+    /**
+     * Gentle fallback crop that trims solid uniform outer margins when a flat scan/screenshot
+     * doesn't trigger the background flood-fill detector.
+     */
+    private fun trimUniformMargins(source: Bitmap): Bitmap? {
+        val w = source.width
+        val h = source.height
+        if (w < 80 || h < 80) return null
+
+        val corner = source.getPixel(2, 2)
+        val cR = (corner ushr 16) and 0xFF
+        val cG = (corner ushr 8) and 0xFF
+        val cB = corner and 0xFF
+        fun matchesBg(p: Int): Boolean {
+            val r = (p ushr 16) and 0xFF
+            val g = (p ushr 8) and 0xFF
+            val b = p and 0xFF
+            return abs(r - cR) + abs(g - cG) + abs(b - cB) < 28
+        }
+
+        val stepX = max(1, w / 80)
+        val stepY = max(1, h / 80)
+
+        var top = 0
+        while (top < h / 3) {
+            var content = 0
+            var total = 0
+            var x = 0
+            while (x < w) {
+                if (!matchesBg(source.getPixel(x, top))) content++
+                total++
+                x += stepX
+            }
+            if (content.toFloat() / max(1, total) > 0.04f) break
+            top += stepY
+        }
+
+        var bottom = h - 1
+        while (bottom > h * 2 / 3) {
+            var content = 0
+            var total = 0
+            var x = 0
+            while (x < w) {
+                if (!matchesBg(source.getPixel(x, bottom))) content++
+                total++
+                x += stepX
+            }
+            if (content.toFloat() / max(1, total) > 0.04f) break
+            bottom -= stepY
+        }
+
+        var left = 0
+        while (left < w / 3) {
+            var content = 0
+            var total = 0
+            var y = 0
+            while (y < h) {
+                if (!matchesBg(source.getPixel(left, y))) content++
+                total++
+                y += stepY
+            }
+            if (content.toFloat() / max(1, total) > 0.04f) break
+            left += stepX
+        }
+
+        var right = w - 1
+        while (right > w * 2 / 3) {
+            var content = 0
+            var total = 0
+            var y = 0
+            while (y < h) {
+                if (!matchesBg(source.getPixel(right, y))) content++
+                total++
+                y += stepY
+            }
+            if (content.toFloat() / max(1, total) > 0.04f) break
+            right -= stepX
+        }
+
+        val padX = (w * 0.025f).roundToInt()
+        val padY = (h * 0.025f).roundToInt()
+        val cropL = (left - padX).coerceAtLeast(0)
+        val cropT = (top - padY).coerceAtLeast(0)
+        val cropR = (right + padX).coerceAtMost(w)
+        val cropB = (bottom + padY).coerceAtMost(h)
+        val cropW = cropR - cropL
+        val cropH = cropB - cropT
+
+        val areaKept = (cropW.toLong() * cropH.toLong()).toFloat() / (w.toLong() * h.toLong()).toFloat()
+        if (areaKept > 0.92f || areaKept < 0.25f || cropW < 64 || cropH < 64) return null
+
+        return Bitmap.createBitmap(source, cropL, cropT, cropW, cropH)
+    }
+
+    /**
+     * Gentle OCR-safe exposure polish without halos or artificial sharpening artifacts.
+     * Leaves well-exposed photos completely natural so fine ID text, stamps, and colors remain crisp.
+     */
+    fun enhanceDocumentQuality(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        val total = w * h
+        val pixels = IntArray(total)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val hist = IntArray(256)
+        val stride = max(1, total / 50_000)
+        var sampled = 0
+        var i = 0
+        while (i < total) {
+            val p = pixels[i]
+            val r = (p ushr 16) and 0xFF
+            val g = (p ushr 8) and 0xFF
+            val b = p and 0xFF
+            val y = (r * 77 + g * 150 + b * 29) ushr 8
+            hist[y]++
+            sampled++
+            i += stride
+        }
+
+        val lowTarget = (sampled * 0.02f).toInt()
+        val highTarget = (sampled * 0.98f).toInt()
+        var acc = 0
+        var pLow = 0
+        var pHigh = 255
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= lowTarget) {
+                pLow = v
+                break
+            }
+        }
+        acc = 0
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= highTarget) {
+                pHigh = v
+                break
+            }
+        }
+
+        val range = (pHigh - pLow).coerceAtLeast(1)
+        // Only apply a subtle polish when photo is genuinely flat/washed out (range < 185)
+        if (range >= 185 || range < 35) {
+            return source
+        }
+
+        val lut = IntArray(256) { v ->
+            val stretched = ((v - pLow) * 255f / range).roundToInt().coerceIn(0, 255)
+            // Gentle 35% blend prevents blowing out highlights or hurting OCR contrast
+            (v * 65 + stretched * 35) / 100
+        }
+
+        val out = IntArray(total)
+        for (idx in 0 until total) {
+            val p = pixels[idx]
+            val a = p and 0xFF000000.toInt()
+            val r = lut[(p ushr 16) and 0xFF]
+            val g = lut[(p ushr 8) and 0xFF]
+            val b = lut[p and 0xFF]
+            out[idx] = a or (r shl 16) or (g shl 8) or b
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun saveHighQualityJpeg(
+        context: Context,
+        bitmap: Bitmap,
+        suggestedName: String?,
+        suffix: String
+    ): PersistedAttachment? {
+        return try {
+            val dir = File(context.filesDir, ATTACHMENTS_DIR).apply { mkdirs() }
+            val file = File(dir, "doc_${UUID.randomUUID()}.jpg")
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            }
+            if (!file.exists() || file.length() <= 0L) {
+                file.delete()
+                return null
+            }
+            val baseName = suggestedName
+                ?.substringBeforeLast('.')
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: "documento"
+            PersistedAttachment(
+                uri = Uri.fromFile(file).toString(),
+                displayName = "${baseName}_$suffix.jpg",
+                mimeType = "image/jpeg",
+                isPdf = false,
+                savedLocally = true
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed saving high-quality JPEG", e)
+            null
+        }
+    }
+
+    private fun scaleDownIfNeeded(bitmap: Bitmap, maxEdge: Int): Bitmap {
+        val longest = max(bitmap.width, bitmap.height)
+        if (longest <= maxEdge) return bitmap
+        val ratio = maxEdge.toFloat() / longest.toFloat()
+        val w = max(1, (bitmap.width * ratio).roundToInt())
+        val h = max(1, (bitmap.height * ratio).roundToInt())
+        return Bitmap.createScaledBitmap(bitmap, w, h, true)
+    }
+
+    private fun decodeHighResBitmap(context: Context, uri: Uri, maxEdge: Int): Bitmap? {
+        val localFile = AttachmentStorageHelper.resolveLocalFile(uri)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val source = if (localFile != null && localFile.exists()) {
+                    ImageDecoder.createSource(localFile)
+                } else {
+                    ImageDecoder.createSource(context.contentResolver, uri)
+                }
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val longest = max(info.size.width, info.size.height)
+                    if (longest > maxEdge) {
+                        val ratio = maxEdge.toFloat() / longest.toFloat()
+                        decoder.setTargetSize(
+                            max(1, (info.size.width * ratio).roundToInt()),
+                            max(1, (info.size.height * ratio).roundToInt())
+                        )
+                    }
+                }
+            }.onFailure { e ->
+                Log.w(TAG, "ImageDecoder failed during scan decode (${e.message}), trying BitmapFactory")
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
+
+        return try {
+            val bytes = AttachmentStorageHelper.openSourceStream(context, uri)?.use { it.readBytes() }
+                ?: return null
+            if (bytes.isEmpty()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var sample = 1
+            while (max(bounds.outWidth, bounds.outHeight) / sample > maxEdge * 2) {
+                sample *= 2
+            }
+            val raw = BitmapFactory.decodeByteArray(
+                bytes,
+                0,
+                bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            ) ?: return null
+
+            val degrees = runCatching {
+                val orientation = ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+                when (orientation) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            }.getOrDefault(0f)
+
+            val scale = min(1f, maxEdge.toFloat() / max(raw.width, raw.height).toFloat())
+            if (degrees == 0f && scale >= 0.99f) {
+                raw
+            } else {
+                val matrix = Matrix().apply {
+                    if (scale < 0.99f) postScale(scale, scale)
+                    if (degrees != 0f) postRotate(degrees)
+                }
+                val out = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+                if (out !== raw) raw.recycle()
+                out
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "BitmapFactory fallback failed during scan decode", e)
+            null
+        }
+    }
+}

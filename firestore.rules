@@ -1,0 +1,307 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalPositiveNumber(data, field, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] > 0 && data[field] <= maxVal);
+    }
+
+    // 1. UserProfile validator
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() <= 160 &&
+        data.themeMode in ['LIGHT', 'DARK', 'SYSTEM'] &&
+        data.language in ['ES', 'EN'] &&
+        data.dynamicColorEnabled is bool &&
+        data.appLockEnabled is bool &&
+        data.documentLockDefault is bool &&
+        data.screenshotProtectionEnabled is bool &&
+        data.autoSyncBcv is bool &&
+        isOptionalPositiveNumber(data, 'customBcvUsdRate', 1000000) &&
+        isOptionalPositiveNumber(data, 'customBcvEurRate', 1000000) &&
+        isOptionalString(data, 'pinHash', 128) &&
+        isOptionalString(data, 'pinSalt', 64) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // 2. DigitalDocument validator
+    function isValidDigitalDocument(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.category in ['RIF', 'LICENCIA', 'VEHICULO', 'ACADEMICO', 'GREMIAL', 'CEDULA', 'OTRO'] &&
+        data.documentNumber is string && data.documentNumber.size() >= 1 && data.documentNumber.size() <= 60 &&
+        data.holderName is string && data.holderName.size() >= 1 && data.holderName.size() <= 120 &&
+        data.issuer is string && data.issuer.size() >= 1 && data.issuer.size() <= 100 &&
+        data.issueDate is string && data.issueDate.size() <= 30 &&
+        data.expiryDate is string && data.expiryDate.size() <= 30 &&
+        isOptionalString(data, 'lastUpdatedDate', 30) &&
+        data.verificationUrl is string && data.verificationUrl.size() <= 500 &&
+        data.qrPayload is string && data.qrPayload.size() <= 800 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        isOptionalString(data, 'attachmentUri', 500) &&
+        isOptionalString(data, 'attachmentName', 160) &&
+        isOptionalString(data, 'attachmentMimeType', 100) &&
+        data.locked is bool &&
+        data.accentKey in ['NAVY', 'EMERALD', 'AMBER', 'SLATE', 'CRIMSON', 'INDIGO'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // 3. PaymentMethod validator
+    function isValidPaymentMethod(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.alias is string && data.alias.size() >= 1 && data.alias.size() <= 80 &&
+        data.methodType in ['PAGO_MOVIL', 'TRANSFERENCIA'] &&
+        data.bankCode is string && data.bankCode.size() >= 4 && data.bankCode.size() <= 10 &&
+        data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 100 &&
+        data.phoneNumber is string && data.phoneNumber.size() <= 24 &&
+        data.taxId is string && data.taxId.size() >= 1 && data.taxId.size() <= 30 &&
+        data.accountNumber is string && data.accountNumber.size() <= 30 &&
+        data.holderName is string && data.holderName.size() >= 1 && data.holderName.size() <= 120 &&
+        data.primaryMethod is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // 4. PaymentLog validator
+    function isValidPaymentLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.concept is string && data.concept.size() >= 1 && data.concept.size() <= 120 &&
+        data.currency in ['USD', 'EUR', 'VES'] &&
+        data.originalAmount is number && data.originalAmount > 0 && data.originalAmount <= 100000000 &&
+        data.bcvRate is number && data.bcvRate > 0 && data.bcvRate <= 1000000 &&
+        data.amountVes is number && data.amountVes > 0 && data.amountVes <= 10000000000 &&
+        data.bankCode is string && data.bankCode.size() <= 10 &&
+        data.bankName is string && data.bankName.size() <= 100 &&
+        data.reference is string && data.reference.size() <= 60 &&
+        data.status in ['PREPARADO', 'CONFIRMADO'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // 5. ParcelShipment validator
+    function isValidParcelShipment(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.carrier in ['MRW', 'ZOOM', 'TEALCA', 'DOMESA', 'LIBERTY_EXPRESS', 'OTRO'] &&
+        data.carrierName is string && data.carrierName.size() >= 1 && data.carrierName.size() <= 80 &&
+        data.trackingNumber is string && data.trackingNumber.size() >= 1 && data.trackingNumber.size() <= 80 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 120 &&
+        data.origin is string && data.origin.size() <= 80 &&
+        data.destination is string && data.destination.size() <= 80 &&
+        data.status in ['REGISTRADO', 'EN_TRANSITO', 'EN_AGENCIA', 'ENTREGADO', 'NOVEDAD'] &&
+        data.trackingUrl is string && data.trackingUrl.size() <= 500 &&
+        (data.trackingUrl == '' || data.trackingUrl.matches('^https://.*')) &&
+        data.reminderEnabled is bool &&
+        data.reminderIntervalHours in [6, 12, 24, 48] &&
+        data.notes is string && data.notes.size() <= 500 &&
+        (!('lastCheckedAt' in data) || (data.lastCheckedAt is number && data.lastCheckedAt >= 0)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // /users/{userId}
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'email', 'themeMode', 'language',
+          'dynamicColorEnabled', 'appLockEnabled', 'documentLockDefault',
+          'screenshotProtectionEnabled', 'autoSyncBcv', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'email', 'themeMode', 'language',
+          'dynamicColorEnabled', 'appLockEnabled', 'documentLockDefault',
+          'screenshotProtectionEnabled', 'autoSyncBcv',
+          'customBcvUsdRate', 'customBcvEurRate', 'pinHash', 'pinSalt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'themeMode', 'language',
+          'dynamicColorEnabled', 'appLockEnabled', 'documentLockDefault',
+          'screenshotProtectionEnabled', 'autoSyncBcv',
+          'customBcvUsdRate', 'customBcvEurRate', 'pinHash', 'pinSalt',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // /users/{userId}/documents/{documentId}
+      match /documents/{documentId} {
+        allow get: if isOwner(userId) && isValidId(documentId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(documentId) &&
+          incoming().keys().hasAll([
+            'userId', 'title', 'category', 'documentNumber', 'holderName',
+            'issuer', 'issueDate', 'expiryDate', 'verificationUrl',
+            'qrPayload', 'notes', 'locked', 'accentKey', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'title', 'category', 'documentNumber', 'holderName',
+            'issuer', 'issueDate', 'expiryDate', 'lastUpdatedDate', 'verificationUrl',
+            'qrPayload', 'notes', 'attachmentUri', 'attachmentName',
+            'attachmentMimeType', 'locked', 'accentKey', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidDigitalDocument(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(documentId) &&
+          isValidDigitalDocument(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'documentNumber', 'holderName',
+            'issuer', 'issueDate', 'expiryDate', 'lastUpdatedDate', 'verificationUrl',
+            'qrPayload', 'notes', 'attachmentUri', 'attachmentName',
+            'attachmentMimeType', 'locked', 'accentKey', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(documentId);
+      }
+
+      // /users/{userId}/paymentMethods/{methodId}
+      match /paymentMethods/{methodId} {
+        allow get: if isOwner(userId) && isValidId(methodId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(methodId) &&
+          incoming().keys().hasAll([
+            'userId', 'alias', 'methodType', 'bankCode', 'bankName',
+            'phoneNumber', 'taxId', 'accountNumber', 'holderName',
+            'primaryMethod', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'alias', 'methodType', 'bankCode', 'bankName',
+            'phoneNumber', 'taxId', 'accountNumber', 'holderName',
+            'primaryMethod', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidPaymentMethod(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(methodId) &&
+          isValidPaymentMethod(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'alias', 'methodType', 'bankCode', 'bankName',
+            'phoneNumber', 'taxId', 'accountNumber', 'holderName',
+            'primaryMethod', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(methodId);
+      }
+
+      // /users/{userId}/paymentLogs/{logId}
+      match /paymentLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(logId) &&
+          incoming().keys().hasAll([
+            'userId', 'concept', 'currency', 'originalAmount', 'bcvRate',
+            'amountVes', 'bankCode', 'bankName', 'reference', 'status',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'concept', 'currency', 'originalAmount', 'bcvRate',
+            'amountVes', 'bankCode', 'bankName', 'reference', 'status',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidPaymentLog(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(logId) &&
+          isValidPaymentLog(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          existing().status != 'CONFIRMADO' &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'reference', 'status', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      // /users/{userId}/shipments/{shipmentId}
+      match /shipments/{shipmentId} {
+        allow get: if isOwner(userId) && isValidId(shipmentId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(shipmentId) &&
+          incoming().keys().hasAll([
+            'userId', 'carrier', 'carrierName', 'trackingNumber', 'description',
+            'origin', 'destination', 'status', 'trackingUrl', 'reminderEnabled',
+            'reminderIntervalHours', 'notes', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'carrier', 'carrierName', 'trackingNumber', 'description',
+            'origin', 'destination', 'status', 'trackingUrl', 'reminderEnabled',
+            'reminderIntervalHours', 'notes', 'lastCheckedAt', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidParcelShipment(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(shipmentId) &&
+          isValidParcelShipment(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'carrier', 'carrierName', 'trackingNumber', 'description',
+            'origin', 'destination', 'status', 'trackingUrl', 'reminderEnabled',
+            'reminderIntervalHours', 'notes', 'lastCheckedAt', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(shipmentId);
+      }
+    }
+  }
+}

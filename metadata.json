@@ -1,0 +1,6 @@
+{
+  "name": "iDve",
+  "description": "Identidad Digital Venezolana — Billetera de Documentos y Pagos Rápidos con bloqueo individual por documento, validación biométrica, Google Sign-In y enlace directo a Pago Móvil a tasa BCV.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
