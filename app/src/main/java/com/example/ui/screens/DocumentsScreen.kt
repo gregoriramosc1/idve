@@ -496,7 +496,11 @@ fun DocumentsScreen(
                                 )
                             }
                         } else {
-                            items(filteredDocs, key = { it.id }) { doc ->
+                            items(
+                                items = filteredDocs,
+                                key = { it.id },
+                                contentType = { "doc_card" }
+                            ) { doc ->
                                 DocumentCredentialCard(
                                     document = doc,
                                     onClick = { onSelectDocument(doc) },
@@ -594,29 +598,32 @@ fun DocumentEditorBottomSheet(
     var scanWasCropped by remember { mutableStateOf(false) }
     var scannedBadgeText by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingConsentUri by remember { mutableStateOf<Uri?>(null) }
+    var showAiConsentDialog by remember { mutableStateOf(false) }
 
-    fun runAiScan(uri: Uri) {
+    fun executeAiScan(uri: Uri) {
         scope.launch {
-            isScanning = true
-            isSavingAttachment = true
-            attachmentError = null
-            scanStatus = strings.scanCroppingStatus
-            scanIsError = false
-            showingOriginalScan = false
+            try {
+                isScanning = true
+                isSavingAttachment = true
+                attachmentError = null
+                scanStatus = strings.scanCroppingStatus
+                scanIsError = false
+                showingOriginalScan = false
 
-            val sourceName = queryDisplayName(context, uri)
-            val processed = DocumentImageProcessor.processScannedDocument(
-                context = context,
-                sourceUri = uri,
-                suggestedName = sourceName
-            )
-            if (processed == null) {
-                isScanning = false
-                isSavingAttachment = false
-                scanIsError = true
-                scanStatus = "No se pudo leer la imagen seleccionada."
-                return@launch
-            }
+                val sourceName = queryDisplayName(context, uri)
+                val processed = DocumentImageProcessor.processScannedDocument(
+                    context = context,
+                    sourceUri = uri,
+                    suggestedName = sourceName
+                )
+                if (processed == null) {
+                    isScanning = false
+                    isSavingAttachment = false
+                    scanIsError = true
+                    scanStatus = "No se pudo leer la imagen seleccionada."
+                    return@launch
+                }
 
             isSavingAttachment = false
             croppedAttachment = processed.persistedAttachment
@@ -698,15 +705,62 @@ fun DocumentEditorBottomSheet(
                 scanIsError = true
                 scanStatus = err.localizedMessage ?: "No se pudo analizar la foto."
             }
+            } finally {
+                com.example.util.VaultCrypto.deleteTempScanUri(context, uri)
+            }
         }
+    }
+
+    fun runAiScan(uri: Uri) {
+        if (com.example.data.legal.AiPrivacyConsentStore.hasConsented(
+                context,
+                com.example.data.legal.AiConsentPurpose.DOCUMENT_SCAN
+            )
+        ) {
+            executeAiScan(uri)
+        } else {
+            pendingConsentUri = uri
+            showAiConsentDialog = true
+        }
+    }
+
+    if (showAiConsentDialog) {
+        val targetUri = pendingConsentUri
+        com.example.data.legal.AiPhotoConsentDialog(
+            purpose = com.example.data.legal.AiConsentPurpose.DOCUMENT_SCAN,
+            isSpanish = strings.appName == "iDve" && strings.cancel == "Cancelar",
+            onAccept = {
+                com.example.data.legal.AiPrivacyConsentStore.recordConsent(
+                    context,
+                    com.example.data.legal.AiConsentPurpose.DOCUMENT_SCAN
+                )
+                showAiConsentDialog = false
+                pendingConsentUri = null
+                if (targetUri != null) executeAiScan(targetUri)
+            },
+            onDecline = {
+                showAiConsentDialog = false
+                pendingConsentUri = null
+                com.example.util.VaultCrypto.deleteTempScanUri(context, targetUri)
+                scanIsError = false
+                scanStatus = if (strings.cancel == "Cancelar") {
+                    "Escaneo cancelado. Puedes llenar los campos manualmente."
+                } else {
+                    "Scan cancelled. You can enter the fields manually."
+                }
+            }
+        )
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         val uri = pendingCameraUri
+        pendingCameraUri = null
         if (success && uri != null) {
             runAiScan(uri)
+        } else {
+            com.example.util.VaultCrypto.deleteTempScanUri(context, uri)
         }
     }
 

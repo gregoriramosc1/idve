@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.app.Activity
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -71,6 +70,8 @@ import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.BiometricHelper
+import com.example.util.PinAttemptGuard
+import com.example.util.SecureWindowGuard
 import com.example.util.ShareHelper
 import com.example.util.ShareTarget
 import com.example.viewmodel.ViewerMode
@@ -91,7 +92,8 @@ fun LockedDocumentViewerScreen(
     onSwitchToAuthorityMode: () -> Unit,
     onToggleLock: (Boolean) -> Unit,
     onSaveEdit: (DigitalDocument) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onRehashPin: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -101,19 +103,22 @@ fun LockedDocumentViewerScreen(
     var showEditSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showExitPinDialog by remember { mutableStateOf(false) }
+    var showExitLockRequiredDialog by remember { mutableStateOf(false) }
     var showAttachmentViewer by remember { mutableStateOf(false) }
     var pinError by remember { mutableStateOf<String?>(null) }
 
     val (docAccentStart, _) = document.parsedAccent.gradientColors()
 
-    // Apply FLAG_SECURE while in Authority Lock Mode to block unauthorized screenshots
-    DisposableEffect(isAuthorityLocked, screenshotProtection) {
+    // Apply ref-counted FLAG_SECURE on both PRIVATE and AUTHORITY_LOCKED document views
+    DisposableEffect(screenshotProtection) {
         val activity: Activity? = context.findActivity()
-        if (isAuthorityLocked && screenshotProtection) {
-            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (screenshotProtection) {
+            SecureWindowGuard.acquire(activity)
         }
         onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (screenshotProtection) {
+                SecureWindowGuard.release(activity)
+            }
         }
     }
 
@@ -126,16 +131,33 @@ fun LockedDocumentViewerScreen(
             onSuccess = onExitViewer,
             onFallbackPin = {
                 if (profile?.hasBackupPin == true) {
-                    pinError = null
+                    val waitSec = PinAttemptGuard.remainingLockoutSeconds(context)
+                    pinError = if (waitSec > 0) {
+                        if (strings.cancel == "Cancelar") {
+                            "Demasiados intentos. Espera ${waitSec}s."
+                        } else {
+                            "Too many attempts. Wait ${waitSec}s."
+                        }
+                    } else null
                     showExitPinDialog = true
                 } else {
-                    onExitViewer()
+                    // Fail closed: never exit Authority Mode without authentication
+                    showExitLockRequiredDialog = true
                 }
             },
             onError = {
                 if (profile?.hasBackupPin == true) {
-                    pinError = null
+                    val waitSec = PinAttemptGuard.remainingLockoutSeconds(context)
+                    pinError = if (waitSec > 0) {
+                        if (strings.cancel == "Cancelar") {
+                            "Demasiados intentos. Espera ${waitSec}s."
+                        } else {
+                            "Too many attempts. Wait ${waitSec}s."
+                        }
+                    } else null
                     showExitPinDialog = true
+                } else {
+                    showExitLockRequiredDialog = true
                 }
             }
         )
@@ -161,7 +183,8 @@ fun LockedDocumentViewerScreen(
                 }
             } else {
                 null
-            }
+            },
+            screenshotProtectionEnabled = screenshotProtection
         )
         return
     }
@@ -505,11 +528,53 @@ fun LockedDocumentViewerScreen(
             errorMessage = pinError,
             onDismiss = { showExitPinDialog = false },
             onPinSubmitted = { entered ->
-                if (BiometricHelper.verifyPin(entered, profile?.pinSalt, profile?.pinHash)) {
+                val waitSec = PinAttemptGuard.remainingLockoutSeconds(context)
+                if (waitSec > 0) {
+                    pinError = if (strings.cancel == "Cancelar") {
+                        "Demasiados intentos. Espera ${waitSec}s."
+                    } else {
+                        "Too many attempts. Wait ${waitSec}s."
+                    }
+                } else if (BiometricHelper.verifyPin(entered, profile?.pinSalt, profile?.pinHash)) {
+                    PinAttemptGuard.reset(context)
+                    onRehashPin?.invoke(entered)
                     showExitPinDialog = false
                     onExitViewer()
                 } else {
-                    pinError = strings.pinIncorrect
+                    val lockedSec = PinAttemptGuard.recordFailure(context)
+                    pinError = if (lockedSec > 0) {
+                        if (strings.cancel == "Cancelar") {
+                            "Demasiados intentos. Espera ${lockedSec}s."
+                        } else {
+                            "Too many attempts. Wait ${lockedSec}s."
+                        }
+                    } else {
+                        strings.pinIncorrect
+                    }
+                }
+            }
+        )
+    }
+
+    if (showExitLockRequiredDialog) {
+        val isSpanish = strings.cancel == "Cancelar"
+        AlertDialog(
+            onDismissRequest = { showExitLockRequiredDialog = false },
+            title = {
+                Text(if (isSpanish) "Autenticación requerida" else "Authentication required")
+            },
+            text = {
+                Text(
+                    if (isSpanish) {
+                        "Para salir del Modo Autoridad se requiere tu huella, bloqueo de pantalla o un PIN de respaldo configurado en Ajustes."
+                    } else {
+                        "Exiting Authority Mode requires your fingerprint, device screen lock, or a backup PIN configured in Settings."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showExitLockRequiredDialog = false }) {
+                    Text(if (isSpanish) "Entendido" else "OK")
                 }
             }
         )

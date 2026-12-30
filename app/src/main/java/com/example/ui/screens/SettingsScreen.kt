@@ -78,6 +78,7 @@ import coil.compose.SubcomposeAsyncImage
 import com.example.data.firebase.AuthValidation
 import com.example.data.firebase.changeUserPassword
 import com.example.data.firebase.sendPasswordResetEmailSafe
+import com.example.data.kyc.KycRecord
 import com.example.data.legal.LegalConsentStore
 import com.example.data.legal.LegalPolicies
 import com.example.data.legal.LegalPolicyType
@@ -115,6 +116,8 @@ fun SettingsScreen(
     onRemovePin: () -> Unit,
     onSignOut: () -> Unit,
     onShowMessage: (String) -> Unit = {},
+    kycRecord: KycRecord = KycRecord(),
+    onOpenKyc: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -271,6 +274,53 @@ fun SettingsScreen(
                             strings.passwordProtectedMasked
                         }
                     )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // KYC status navigation row
+                    val kycAccent = if (kycRecord.isVerified) VerifiedEmerald else IdgitalNavy
+                    val kycBadge = if (kycRecord.isVerified) strings.kyc.badgeVerified else strings.kyc.badgePendingDocs
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenKyc)
+                            .padding(horizontal = 4.dp)
+                            .testTag("settings_kyc_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (kycRecord.isVerified) Icons.Rounded.VerifiedUser else Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = kycAccent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = strings.kyc.settingsRowTitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = kycAccent.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = kycBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = kycAccent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
                     // Password change + recovery actions (available for BOTH Google and manual accounts)
                     Row(

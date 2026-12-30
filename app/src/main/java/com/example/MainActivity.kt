@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import com.example.ui.IdgitalApp
 import com.example.util.AppUpdateManager
 import com.example.util.ShipmentReminderManager
+import com.example.util.VaultCrypto
 import com.example.util.configureAppCheck
 
 class MainActivity : ComponentActivity() {
@@ -18,6 +19,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        VaultCrypto.purgeTemporaryCache(this)
         configureAppCheck(this, intent)
         ShipmentReminderManager.ensureChannel(this)
         AppUpdateManager.ensureChannel(this)

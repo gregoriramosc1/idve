@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -70,11 +71,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -233,13 +236,13 @@ fun DocumentCredentialCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    showShimmer: Boolean = true,
+    showShimmer: Boolean = false,
     onDeleteClick: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val (startColor, endColor) = document.parsedAccent.gradientColors()
 
-    val shimmerShift = if (showShimmer) {
+    val shimmerShiftState: State<Float>? = if (showShimmer) {
         val infiniteTransition = rememberInfiniteTransition(label = "card_shimmer")
         infiniteTransition.animateFloat(
             initialValue = -0.5f,
@@ -249,8 +252,12 @@ fun DocumentCredentialCard(
                 repeatMode = RepeatMode.Restart
             ),
             label = "shimmer_x"
-        ).value
-    } else -1f
+        )
+    } else null
+
+    val hasOfficialLogo = remember(document.parsedCategory, document.issuer) {
+        resolveEntityLogo(document.parsedCategory, document.issuer) != null
+    }
 
     Surface(
         modifier = modifier
@@ -264,40 +271,49 @@ fun DocumentCredentialCard(
         shadowElevation = 6.dp
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Gradient & subtle security wave graphics
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(startColor, endColor, startColor),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height)
-                    )
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.06f),
-                    radius = size.width * 0.42f,
-                    center = Offset(size.width * 0.92f, size.height * 0.12f)
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.04f),
-                    radius = size.width * 0.34f,
-                    center = Offset(size.width * 0.12f, size.height * 1.05f)
-                )
-                if (shimmerShift > -0.4f) {
-                    val x = size.width * shimmerShift
-                    drawRect(
-                        brush = Brush.linearGradient(
+            // Cached gradient & subtle security wave graphics (draw-phase only for shimmer)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val bgBrush = Brush.linearGradient(
+                            colors = listOf(startColor, endColor, startColor),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height)
+                        )
+                        val circle1Color = Color.White.copy(alpha = 0.06f)
+                        val circle1Radius = size.width * 0.42f
+                        val circle1Center = Offset(size.width * 0.92f, size.height * 0.12f)
+                        val circle2Color = Color.White.copy(alpha = 0.04f)
+                        val circle2Radius = size.width * 0.34f
+                        val circle2Center = Offset(size.width * 0.12f, size.height * 1.05f)
+                        val shimmerHalfWidth = size.width * 0.25f
+                        val shimmerBrush = Brush.linearGradient(
                             colors = listOf(
                                 Color.Transparent,
                                 Color.White.copy(alpha = 0.09f),
                                 Color.Transparent
                             ),
-                            start = Offset(x - size.width * 0.25f, 0f),
-                            end = Offset(x + size.width * 0.25f, size.height)
+                            start = Offset(-shimmerHalfWidth, 0f),
+                            end = Offset(shimmerHalfWidth, size.height)
                         )
-                    )
-                }
-            }
+                        onDrawBehind {
+                            drawRect(brush = bgBrush)
+                            drawCircle(color = circle1Color, radius = circle1Radius, center = circle1Center)
+                            drawCircle(color = circle2Color, radius = circle2Radius, center = circle2Center)
+                            val shift = shimmerShiftState?.value ?: -1f
+                            if (shift > -0.4f) {
+                                translate(left = size.width * shift) {
+                                    drawRect(
+                                        brush = shimmerBrush,
+                                        topLeft = Offset(-shimmerHalfWidth, 0f),
+                                        size = androidx.compose.ui.geometry.Size(shimmerHalfWidth * 2f, size.height)
+                                    )
+                                }
+                            }
+                        }
+                    }
+            )
 
             Column(
                 modifier = Modifier
@@ -316,7 +332,6 @@ fun DocumentCredentialCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        val hasOfficialLogo = resolveEntityLogo(document.parsedCategory, document.issuer) != null
                         EntityLogoBadge(
                             category = document.parsedCategory,
                             issuer = document.issuer,

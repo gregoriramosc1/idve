@@ -13,8 +13,9 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
@@ -115,7 +116,7 @@ object DocumentImageProcessor {
                 outputHeight = height
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Failed processing scanned document from $sourceUri", e)
+            Log.e(TAG, "Failed processing scanned document: ${e.javaClass.simpleName}")
             runCatching { highRes.recycle() }
             null
         }
@@ -146,7 +147,7 @@ object DocumentImageProcessor {
             rotated.recycle()
             saved to preview
         } catch (e: Exception) {
-            Log.e(TAG, "Failed rotating attachment $attachmentUri", e)
+            Log.e(TAG, "Failed rotating attachment: ${e.javaClass.simpleName}")
             runCatching { bmp.recycle() }
             null
         }
@@ -594,27 +595,34 @@ object DocumentImageProcessor {
         return try {
             val dir = File(context.filesDir, ATTACHMENTS_DIR).apply { mkdirs() }
             val file = File(dir, "doc_${UUID.randomUUID()}.jpg")
-            FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            val baos = ByteArrayOutputStream()
+            val compressed = bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, baos)
+            val rawBytes = baos.toByteArray()
+            if (!compressed || rawBytes.isEmpty()) {
+                return null
             }
+            VaultCrypto.writeEncryptedFile(file, rawBytes)
             if (!file.exists() || file.length() <= 0L) {
                 file.delete()
                 return null
             }
-            val baseName = suggestedName
+            val safeBase = suggestedName
                 ?.substringBeforeLast('.')
+                ?.replace(Regex("[/\\\\:*?\"<>|]+"), "_")
+                ?.replace("..", "_")
                 ?.trim()
+                ?.take(80)
                 ?.takeIf { it.isNotBlank() }
                 ?: "documento"
             PersistedAttachment(
                 uri = Uri.fromFile(file).toString(),
-                displayName = "${baseName}_$suffix.jpg",
+                displayName = "${safeBase}_$suffix.jpg",
                 mimeType = "image/jpeg",
                 isPdf = false,
                 savedLocally = true
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Failed saving high-quality JPEG", e)
+            Log.e(TAG, "Failed saving encrypted high-quality JPEG: ${e.javaClass.simpleName}")
             null
         }
     }
@@ -630,12 +638,22 @@ object DocumentImageProcessor {
 
     private fun decodeHighResBitmap(context: Context, uri: Uri, maxEdge: Int): Bitmap? {
         val localFile = AttachmentStorageHelper.resolveLocalFile(uri)
+        val isEncryptedLocal = localFile != null && localFile.exists() &&
+            (AttachmentStorageHelper.isInsideAttachmentsDir(context, localFile) || VaultCrypto.isEncryptedFile(localFile))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val decoded = runCatching {
-                val source = if (localFile != null && localFile.exists()) {
-                    ImageDecoder.createSource(localFile)
-                } else {
-                    ImageDecoder.createSource(context.contentResolver, uri)
+                val source = when {
+                    isEncryptedLocal -> {
+                        val plain = AttachmentStorageHelper.openSourceStream(context, uri)?.use { it.readBytes() }
+                            ?: return@runCatching null
+                        ImageDecoder.createSource(ByteBuffer.wrap(plain))
+                    }
+                    localFile != null && localFile.exists() -> {
+                        ImageDecoder.createSource(localFile)
+                    }
+                    else -> {
+                        ImageDecoder.createSource(context.contentResolver, uri)
+                    }
                 }
                 ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -649,7 +667,7 @@ object DocumentImageProcessor {
                     }
                 }
             }.onFailure { e ->
-                Log.w(TAG, "ImageDecoder failed during scan decode (${e.message}), trying BitmapFactory")
+                Log.w(TAG, "ImageDecoder failed during scan decode (${e.javaClass.simpleName}), trying BitmapFactory")
             }.getOrNull()
             if (decoded != null) return decoded
         }

@@ -58,9 +58,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -92,7 +92,8 @@ fun BiometricLockScreen(
     onUnlocked: () -> Unit,
     onCreatePin: (String) -> Unit,
     onSignOut: () -> Unit,
-    onOpenShipments: (() -> Unit)? = null
+    onOpenShipments: (() -> Unit)? = null,
+    onRehashPin: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -120,15 +121,20 @@ fun BiometricLockScreen(
             onFallbackPin = {
                 statusNotice = if (!biometricAvailable) strings.biometricNotAvailable else null
                 if (profile?.hasBackupPin == true) {
+                    val waitSec = com.example.util.PinAttemptGuard.remainingLockoutSeconds(context)
                     isCreatingPin = false
-                    pinError = null
+                    pinError = if (waitSec > 0) {
+                        if (strings.cancel == "Cancelar") "Demasiados intentos. Espera ${waitSec}s." else "Too many attempts. Wait ${waitSec}s."
+                    } else null
                     showPinDialog = true
                 } else if (hasPasswordProvider) {
                     showPasswordDialog = true
-                } else {
+                } else if (!biometricAvailable) {
                     isCreatingPin = true
                     pinError = null
                     showPinDialog = true
+                } else {
+                    statusNotice = strings.biometricPromptSubtitle
                 }
             },
             onError = { err ->
@@ -144,7 +150,7 @@ fun BiometricLockScreen(
     }
 
     val pulse = rememberInfiniteTransition(label = "bio_pulse")
-    val outerScale by pulse.animateFloat(
+    val outerScale = pulse.animateFloat(
         initialValue = 1f,
         targetValue = 1.18f,
         animationSpec = infiniteRepeatable(
@@ -153,7 +159,7 @@ fun BiometricLockScreen(
         ),
         label = "pulse_scale"
     )
-    val outerAlpha by pulse.animateFloat(
+    val outerAlpha = pulse.animateFloat(
         initialValue = 0.25f,
         targetValue = 0.05f,
         animationSpec = infiniteRepeatable(
@@ -274,9 +280,13 @@ fun BiometricLockScreen(
                     Box(
                         modifier = Modifier
                             .size(164.dp)
-                            .scale(outerScale)
+                            .graphicsLayer {
+                                scaleX = outerScale.value
+                                scaleY = outerScale.value
+                                alpha = outerAlpha.value
+                            }
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = outerAlpha))
+                            .background(Color.White)
                     )
                     Surface(
                         modifier = Modifier
@@ -360,26 +370,36 @@ fun BiometricLockScreen(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        isCreatingPin = profile?.hasBackupPin != true
-                        pinError = null
-                        showPinDialog = true
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("pin_unlock_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
-                ) {
-                    Icon(Icons.Rounded.Pin, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (profile?.hasBackupPin == true) strings.unlockWithPin else strings.configurePin,
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                if (profile?.hasBackupPin == true || (!biometricAvailable && !hasPasswordProvider)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (profile?.hasBackupPin == true) {
+                                isCreatingPin = false
+                                val waitSec = com.example.util.PinAttemptGuard.remainingLockoutSeconds(context)
+                                pinError = if (waitSec > 0) {
+                                    if (strings.cancel == "Cancelar") "Demasiados intentos. Espera ${waitSec}s." else "Too many attempts. Wait ${waitSec}s."
+                                } else null
+                            } else {
+                                isCreatingPin = true
+                                pinError = null
+                            }
+                            showPinDialog = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("pin_unlock_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                    ) {
+                        Icon(Icons.Rounded.Pin, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (profile?.hasBackupPin == true) strings.unlockWithPin else strings.configurePin,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
 
                 if (onOpenShipments != null) {
@@ -428,15 +448,34 @@ fun BiometricLockScreen(
             onDismiss = { showPinDialog = false },
             onPinSubmitted = { entered ->
                 if (isCreatingPin) {
+                    com.example.util.PinAttemptGuard.reset(context)
                     onCreatePin(entered)
                     showPinDialog = false
                     onUnlocked()
                 } else {
-                    if (BiometricHelper.verifyPin(entered, profile?.pinSalt, profile?.pinHash)) {
+                    val waitSec = com.example.util.PinAttemptGuard.remainingLockoutSeconds(context)
+                    if (waitSec > 0) {
+                        pinError = if (strings.cancel == "Cancelar") {
+                            "Demasiados intentos. Espera ${waitSec}s."
+                        } else {
+                            "Too many attempts. Wait ${waitSec}s."
+                        }
+                    } else if (BiometricHelper.verifyPin(entered, profile?.pinSalt, profile?.pinHash)) {
+                        com.example.util.PinAttemptGuard.reset(context)
+                        onRehashPin?.invoke(entered)
                         showPinDialog = false
                         onUnlocked()
                     } else {
-                        pinError = strings.pinIncorrect
+                        val lockedSec = com.example.util.PinAttemptGuard.recordFailure(context)
+                        pinError = if (lockedSec > 0) {
+                            if (strings.cancel == "Cancelar") {
+                                "Demasiados intentos. Espera ${lockedSec}s."
+                            } else {
+                                "Too many attempts. Wait ${lockedSec}s."
+                            }
+                        } else {
+                            strings.pinIncorrect
+                        }
                     }
                 }
             }

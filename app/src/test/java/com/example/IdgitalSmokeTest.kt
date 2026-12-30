@@ -45,11 +45,14 @@ import org.junit.Assert.assertTrue
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import javax.crypto.KeyGenerator
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -57,6 +60,18 @@ class IdgitalSmokeTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Before
+    fun setUpVaultTestKey() {
+        val kg = KeyGenerator.getInstance("AES")
+        kg.init(256)
+        com.example.util.VaultCrypto.setTestKeyOverride(kg.generateKey())
+    }
+
+    @After
+    fun tearDownVaultTestKey() {
+        com.example.util.VaultCrypto.setTestKeyOverride(null)
+    }
 
     @Test
     fun prefixParsingAndFormatting_handlesAllRifAndCedulaPrefixes() {
@@ -1336,8 +1351,8 @@ class IdgitalSmokeTest {
     @Test
     fun appMetadataAndSupport_showsVersion101ComIdveSupportButtonAndCreatorLink() {
         assertEquals("com.idve", BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.1", BuildConfig.VERSION_NAME)
-        assertEquals(2, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.2", BuildConfig.VERSION_NAME)
+        assertEquals(3, BuildConfig.VERSION_CODE)
 
         composeRule.setContent {
             IdgitalTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
@@ -1361,7 +1376,7 @@ class IdgitalSmokeTest {
         }
         composeRule.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
             .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_version_label"))
-        composeRule.onNodeWithText("Versión 1.0.1").assertIsDisplayed()
+        composeRule.onNodeWithText("Versión 1.0.2").assertIsDisplayed()
         composeRule.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
             .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_support_button"))
         composeRule.onNodeWithTag("settings_support_button").assertIsDisplayed()
@@ -1455,5 +1470,413 @@ class IdgitalSmokeTest {
         assertEquals(null, com.example.util.AppUpdateManager.loadActiveSession(context))
         com.example.util.AppUpdateManager.clearPendingUpdateNotice(context)
         assertEquals(null, com.example.util.AppUpdateManager.getPendingUpdateVersion(context))
+    }
+
+    @Test
+    fun kycEligibility_requiresCedulaWithReadablePhotoAndRif() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tempCedulaImg = File(context.cacheDir, "kyc_test_cedula.png")
+        val bmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.LTGRAY)
+        FileOutputStream(tempCedulaImg).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        val cedulaNoPhoto = DigitalDocument(
+            id = "doc_c1",
+            title = "Cédula de Identidad",
+            category = DocumentCategory.CEDULA.name,
+            documentNumber = "V-18765432",
+            holderName = "Ana Pérez",
+            issuer = "SAIME",
+            updatedAt = 200L
+        )
+        val cedulaWithPhoto = cedulaNoPhoto.copy(
+            id = "doc_c2",
+            attachmentUri = Uri.fromFile(tempCedulaImg).toString(),
+            attachmentMimeType = "image/png",
+            updatedAt = 100L
+        )
+        val rifDoc = DigitalDocument(
+            id = "doc_r1",
+            title = "Registro de Información Fiscal",
+            category = DocumentCategory.RIF.name,
+            documentNumber = "V-18765432-0",
+            holderName = "Ana Pérez",
+            issuer = "SENIAT",
+            updatedAt = 150L
+        )
+
+        // Missing both
+        val empty = com.example.data.kyc.evaluateKycEligibility(emptyList())
+        assertFalse(empty.hasCedula)
+        assertFalse(empty.hasRif)
+        assertFalse(empty.canStartFaceCheck)
+        assertEquals(0, empty.completedPrerequisites)
+
+        // Cedula without attachment + RIF -> blocked
+        val noPhoto = com.example.data.kyc.evaluateKycEligibility(listOf(cedulaNoPhoto, rifDoc))
+        assertTrue(noPhoto.hasCedula)
+        assertFalse(noPhoto.cedulaHasReadablePhoto)
+        assertTrue(noPhoto.hasRif)
+        assertFalse(noPhoto.canStartFaceCheck)
+        assertEquals(1, noPhoto.completedPrerequisites)
+
+        // Prefers Cedula with readable photo even if another Cedula record is newer
+        val ready = com.example.data.kyc.evaluateKycEligibility(listOf(cedulaNoPhoto, cedulaWithPhoto, rifDoc))
+        assertTrue(ready.hasCedula)
+        assertTrue(ready.cedulaHasReadablePhoto)
+        assertTrue(ready.hasRif)
+        assertTrue(ready.canStartFaceCheck)
+        assertEquals("doc_c2", ready.cedulaDoc?.id)
+        assertEquals(2, ready.completedPrerequisites)
+
+        // Missing RIF even with valid Cedula photo -> blocked
+        val missingRif = com.example.data.kyc.evaluateKycEligibility(listOf(cedulaWithPhoto))
+        assertTrue(missingRif.cedulaHasReadablePhoto)
+        assertFalse(missingRif.hasRif)
+        assertFalse(missingRif.canStartFaceCheck)
+
+        tempCedulaImg.delete()
+    }
+
+    @Test
+    fun kycFaceDecision_enforcesAllVerificationChecks() {
+        val passed = com.example.data.ai.KycFaceVerifierService.evaluateFaceMatchDecision(
+            facesMatch = true,
+            confidenceScore = 91,
+            cedulaFaceVisible = true,
+            selfieFaceVisible = true,
+            livenessOk = true,
+            summary = "Coincidencia clara.",
+            failureReason = "unused"
+        )
+        assertTrue(passed.matched)
+        assertEquals(91, passed.confidenceScore)
+        assertEquals("", passed.failureReason)
+
+        val lowConfidence = com.example.data.ai.KycFaceVerifierService.evaluateFaceMatchDecision(
+            facesMatch = true,
+            confidenceScore = 58,
+            cedulaFaceVisible = true,
+            selfieFaceVisible = true,
+            livenessOk = true,
+            summary = "Baja confianza.",
+            failureReason = "Foto borrosa"
+        )
+        assertFalse(lowConfidence.matched)
+        assertEquals("Foto borrosa", lowConfidence.failureReason)
+
+        val failedLiveness = com.example.data.ai.KycFaceVerifierService.evaluateFaceMatchDecision(
+            facesMatch = true,
+            confidenceScore = 95,
+            cedulaFaceVisible = true,
+            selfieFaceVisible = true,
+            livenessOk = false,
+            summary = "Parece foto de pantalla.",
+            failureReason = "Usa una selfie real"
+        )
+        assertFalse(failedLiveness.matched)
+
+        val missingCedulaFace = com.example.data.ai.KycFaceVerifierService.evaluateFaceMatchDecision(
+            facesMatch = true,
+            confidenceScore = 88,
+            cedulaFaceVisible = false,
+            selfieFaceVisible = true,
+            livenessOk = true,
+            summary = "Sin retrato en cédula.",
+            failureReason = "Adjunta una cédula más clara"
+        )
+        assertFalse(missingCedulaFace.matched)
+    }
+
+    @Test
+    fun kycStore_isolatesPerUserAndPersistsRecord() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.data.kyc.KycStore.clear(context, "uid_kyc_a")
+        com.example.data.kyc.KycStore.clear(context, "uid_kyc_b")
+
+        val record = com.example.data.kyc.KycRecord(
+            status = com.example.data.kyc.KycStatus.VERIFIED,
+            verifiedAt = 1_700_000_000_000L,
+            confidenceScore = 93,
+            cedulaDocId = "c_1",
+            rifDocId = "r_1",
+            cedulaNumber = "V-20111222",
+            rifNumber = "V-20111222-3",
+            holderName = "Carlos Gómez",
+            summary = "Identidad confirmada"
+        )
+        com.example.data.kyc.KycStore.save(context, "uid_kyc_a", record)
+
+        val loadedA = com.example.data.kyc.KycStore.load(context, "uid_kyc_a")
+        val loadedB = com.example.data.kyc.KycStore.load(context, "uid_kyc_b")
+
+        assertTrue(loadedA.isVerified)
+        assertEquals(93, loadedA.confidenceScore)
+        assertEquals("V-20111222", loadedA.cedulaNumber)
+        assertEquals("Carlos Gómez", loadedA.holderName)
+        assertFalse(loadedB.isVerified)
+
+        com.example.data.kyc.KycStore.clear(context, "uid_kyc_a")
+        assertFalse(com.example.data.kyc.KycStore.load(context, "uid_kyc_a").isVerified)
+    }
+
+    @Test
+    fun kycScreen_blocksFaceStepWhenMissingDocsAndAdvancesWhenReady() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tempCedulaImg = File(context.cacheDir, "kyc_ui_cedula.png")
+        val bmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.DKGRAY)
+        FileOutputStream(tempCedulaImg).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        val docsState = androidx.compose.runtime.mutableStateOf<List<DigitalDocument>>(emptyList())
+        composeRule.setContent {
+            IdgitalTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+                CompositionLocalProvider(LocalAppStrings provides AppLanguage.ES.strings()) {
+                    com.example.ui.screens.KycVerificationScreen(
+                        documents = docsState.value,
+                        currentRecord = com.example.data.kyc.KycRecord(),
+                        isSpanish = true,
+                        onKycUpdated = {},
+                        onNavigateToDocuments = {},
+                        onBack = {}
+                    )
+                }
+            }
+        }
+
+        // With no documents, proceed button is disabled and both CTAs are shown
+        composeRule.onNodeWithTag("kyc_add_cedula_button").assertExists()
+        composeRule.onNodeWithTag("kyc_add_rif_button").assertExists()
+        composeRule.onNode(
+            androidx.compose.ui.test.hasTestTag("kyc_proceed_to_face_button") and
+                androidx.compose.ui.test.isNotEnabled()
+        ).assertExists()
+
+        // Once both Cédula (with readable photo) and RIF are loaded, proceed advances to facial check
+        composeRule.runOnIdle {
+            docsState.value = listOf(
+                DigitalDocument(
+                    id = "c_ready",
+                    title = "Cédula de Identidad",
+                    category = DocumentCategory.CEDULA.name,
+                    documentNumber = "V-19123456",
+                    holderName = "María Silva",
+                    issuer = "SAIME",
+                    attachmentUri = Uri.fromFile(tempCedulaImg).toString(),
+                    attachmentMimeType = "image/png"
+                ),
+                DigitalDocument(
+                    id = "r_ready",
+                    title = "Registro de Información Fiscal",
+                    category = DocumentCategory.RIF.name,
+                    documentNumber = "V-19123456-8",
+                    holderName = "María Silva",
+                    issuer = "SENIAT"
+                )
+            )
+        }
+        composeRule.waitUntil(timeoutMillis = 3_000) {
+            composeRule.onAllNodes(
+                androidx.compose.ui.test.hasTestTag("kyc_proceed_to_face_button") and
+                    androidx.compose.ui.test.isEnabled()
+            ).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNode(
+            androidx.compose.ui.test.hasTestTag("kyc_proceed_to_face_button") and
+                androidx.compose.ui.test.isEnabled()
+        ).performScrollTo().performClick()
+        composeRule.mainClock.advanceTimeBy(400)
+
+        composeRule.onNodeWithTag("kyc_take_selfie_button").assertExists()
+        composeRule.onNodeWithTag("kyc_verify_face_button").assertExists()
+
+        tempCedulaImg.delete()
+    }
+
+    @Test
+    fun kycScreen_verifiedStateDisplaysBadgeAndHolderInfo() {
+        val verified = com.example.data.kyc.KycRecord(
+            status = com.example.data.kyc.KycStatus.VERIFIED,
+            verifiedAt = 1_700_000_000_000L,
+            confidenceScore = 96,
+            cedulaDocId = "c_1",
+            rifDocId = "r_1",
+            cedulaNumber = "V-18000111",
+            rifNumber = "V-18000111-2",
+            holderName = "Luis Herrera",
+            summary = "Tu rostro coincide con tu Cédula."
+        )
+        composeRule.setContent {
+            IdgitalTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+                CompositionLocalProvider(LocalAppStrings provides AppLanguage.ES.strings()) {
+                    com.example.ui.screens.KycVerificationScreen(
+                        documents = emptyList(),
+                        currentRecord = verified,
+                        isSpanish = true,
+                        onKycUpdated = {},
+                        onNavigateToDocuments = {},
+                        onBack = {}
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("kyc_verified_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Coincidencia visual confirmada").assertIsDisplayed()
+        composeRule.onNodeWithText("Coincidencia: 96%").assertIsDisplayed()
+        composeRule.onNodeWithText("Luis Herrera").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("V-18000111").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("V-18000111-2").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun kycStrings_containNoCloudWording() {
+        val es = AppLanguage.ES.strings().kyc
+        val en = AppLanguage.EN.strings().kyc
+        val allTexts = listOf(
+            es.title, es.subtitle, es.privacyNote, es.homeCardSubtitleVerified,
+            es.homeCardSubtitleReady, es.homeCardSubtitlePending, es.reqCedulaMissingPhoto,
+            en.title, en.subtitle, en.privacyNote, en.homeCardSubtitleVerified,
+            en.homeCardSubtitleReady, en.homeCardSubtitlePending, en.reqCedulaMissingPhoto
+        )
+        for (text in allTexts) {
+            assertFalse("Unexpected cloud wording in '$text'", text.contains("nube", ignoreCase = true))
+            assertFalse("Unexpected cloud wording in '$text'", text.contains("cloud", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun vaultCrypto_encryptsRoundTripsRejectsTamperAndMigratesLegacyFiles() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val attachmentsDir = File(context.filesDir, "attachments").apply { mkdirs() }
+
+        // 1. Byte-level AES-256-GCM round trip + tamper detection
+        val secret = "V-18765432-CEDULA-SECRET".toByteArray(Charsets.UTF_8)
+        val encrypted = com.example.util.VaultCrypto.encryptBytes(secret)
+        assertTrue(com.example.util.VaultCrypto.hasEncryptedHeader(encrypted))
+        assertFalse(String(encrypted, Charsets.ISO_8859_1).contains("18765432"))
+        assertEquals(
+            "V-18765432-CEDULA-SECRET",
+            String(com.example.util.VaultCrypto.decryptBytes(encrypted), Charsets.UTF_8)
+        )
+        val tampered = encrypted.copyOf()
+        tampered[tampered.size - 1] = (tampered[tampered.size - 1].toInt() xor 0xFF).toByte()
+        var threwOnTamper = false
+        try {
+            com.example.util.VaultCrypto.decryptBytes(tampered)
+        } catch (_: Exception) {
+            threwOnTamper = true
+        }
+        assertTrue("Tampered AES-GCM payload must fail authentication", threwOnTamper)
+
+        // 2. Legacy plaintext file auto-migrates in place on read
+        val legacyFile = File(attachmentsDir, "legacy_test.bin")
+        val legacyBytes = "%PDF-1.4\nTEST_LEGACY_DATA".toByteArray(Charsets.UTF_8)
+        legacyFile.writeBytes(legacyBytes)
+        assertFalse(com.example.util.VaultCrypto.isEncryptedFile(legacyFile))
+
+        val readBack = AttachmentStorageHelper.openSourceStream(context, Uri.fromFile(legacyFile))?.use { it.readBytes() }
+        assertEquals(String(legacyBytes, Charsets.UTF_8), readBack?.let { String(it, Charsets.UTF_8) })
+        assertTrue("Legacy attachment should be transparently encrypted in place", com.example.util.VaultCrypto.isEncryptedFile(legacyFile))
+        legacyFile.delete()
+    }
+
+    @Test
+    fun kycStoreAndPersistedSession_encryptAtRestAndFailClosedOnTamper() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val uid = "uid_crypto_test"
+        val record = com.example.data.kyc.KycRecord(
+            status = com.example.data.kyc.KycStatus.VERIFIED,
+            verifiedAt = 1_700_000_000_000L,
+            confidenceScore = 92,
+            cedulaNumber = "V-12345678"
+        )
+        com.example.data.kyc.KycStore.save(context, uid, record)
+        val rawKyc = context.getSharedPreferences("idve_kyc_prefs", Context.MODE_PRIVATE)
+            .getString("kyc_${uid}_payload", null)
+        assertNotNull(rawKyc)
+        assertTrue(com.example.util.VaultCrypto.isEncryptedString(rawKyc))
+        assertFalse(rawKyc!!.contains("12345678"))
+        assertEquals(com.example.data.kyc.KycStatus.VERIFIED, com.example.data.kyc.KycStore.load(context, uid).status)
+
+        // Tampering with encrypted payload must fail closed to NOT_STARTED
+        context.getSharedPreferences("idve_kyc_prefs", Context.MODE_PRIVATE)
+            .edit().putString("kyc_${uid}_payload", "enc1:AAAA_TAMPERED_PAYLOAD").apply()
+        assertEquals(
+            com.example.data.kyc.KycStatus.NOT_STARTED,
+            com.example.data.kyc.KycStore.load(context, uid).status
+        )
+        com.example.data.kyc.KycStore.clear(context, uid)
+
+        // PersistedSession encryption
+        val session = com.example.util.PersistedSession(
+            uid = "u_99",
+            email = "privado@ejemplo.com",
+            displayName = "Titular Prueba",
+            photoUrl = null,
+            isGoogleUser = true,
+            hasPasswordProvider = false
+        )
+        com.example.util.AppUpdateManager.saveActiveSession(context, session)
+        val rawEmail = context.getSharedPreferences("idve_app_state", Context.MODE_PRIVATE)
+            .getString("session_email", null)
+        assertTrue(com.example.util.VaultCrypto.isEncryptedString(rawEmail))
+        assertEquals("privado@ejemplo.com", com.example.util.AppUpdateManager.loadActiveSession(context)?.email)
+        com.example.util.AppUpdateManager.clearActiveSession(context)
+    }
+
+    @Test
+    fun pinSecurity_usesPbkdf2RehashesLegacyAndLocksOutBruteForce() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val salt = com.example.util.BiometricHelper.generateSalt()
+        val strongHash = com.example.util.BiometricHelper.hashPin("4829", salt)
+        assertTrue(strongHash.startsWith("pbkdf2$"))
+        assertFalse(com.example.util.BiometricHelper.needsPinRehash(strongHash))
+        assertTrue(com.example.util.BiometricHelper.verifyPin("4829", salt, strongHash))
+        assertFalse(com.example.util.BiometricHelper.verifyPin("0000", salt, strongHash))
+
+        // Legacy SHA-256 hash remains verifiable and flags rehash
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val legacyHash = digest.digest("$salt:1234:idgital".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        assertTrue(com.example.util.BiometricHelper.needsPinRehash(legacyHash))
+        assertTrue(com.example.util.BiometricHelper.verifyPin("1234", salt, legacyHash))
+
+        // Brute-force lockout after 5 failures
+        com.example.util.PinAttemptGuard.reset(context)
+        val base = 10_000_000L
+        repeat(4) { assertEquals(0, com.example.util.PinAttemptGuard.recordFailure(context, base)) }
+        val lockSec = com.example.util.PinAttemptGuard.recordFailure(context, base)
+        assertTrue("Expected lockout after 5th failure, got $lockSec", lockSec >= 30)
+        assertTrue(com.example.util.PinAttemptGuard.remainingLockoutSeconds(context, base + 5_000L) > 0)
+        com.example.util.PinAttemptGuard.reset(context)
+        assertEquals(0, com.example.util.PinAttemptGuard.remainingLockoutSeconds(context, base + 5_000L))
+    }
+
+    @Test
+    fun legalPoliciesV2026_2AndConsentStore_discloseGeminiAndNoOfficialConnections() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("2026.2", com.example.data.legal.LegalPolicies.CURRENT_VERSION)
+
+        val esText = com.example.data.legal.LegalPolicies.all(AppLanguage.ES)
+            .flatMap { it.sections }.joinToString(" ") { it.heading + " " + it.body }
+        assertTrue(esText.contains("Google Gemini"))
+        assertTrue(esText.contains("SAIME"))
+        assertTrue(esText.contains("AES-256-GCM"))
+        assertTrue(esText.contains("PBKDF2-HMAC-SHA256"))
+        assertTrue(esText.contains("ve.dolarapi.com"))
+
+        com.example.data.legal.AiPrivacyConsentStore.revokeAll(context)
+        assertFalse(com.example.data.legal.AiPrivacyConsentStore.hasConsented(context, com.example.data.legal.AiConsentPurpose.DOCUMENT_SCAN))
+        com.example.data.legal.AiPrivacyConsentStore.recordConsent(context, com.example.data.legal.AiConsentPurpose.DOCUMENT_SCAN)
+        assertTrue(com.example.data.legal.AiPrivacyConsentStore.hasConsented(context, com.example.data.legal.AiConsentPurpose.DOCUMENT_SCAN))
+        com.example.data.legal.AiPrivacyConsentStore.revokeAll(context)
+        assertFalse(com.example.data.legal.AiPrivacyConsentStore.hasConsented(context, com.example.data.legal.AiConsentPurpose.DOCUMENT_SCAN))
+    }
+
+    @Test
+    fun urlSanitization_rejectsInsecureSchemes() {
+        assertEquals("", com.example.data.model.sanitizeHttpsUrl("javascript:alert(1)"))
+        assertEquals("", com.example.data.model.sanitizeHttpsUrl("http://example.com"))
+        assertEquals("https://example.com/verify", com.example.data.model.sanitizeHttpsUrl("https://example.com/verify"))
     }
 }

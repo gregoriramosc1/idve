@@ -87,13 +87,15 @@ import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.AttachmentStorageHelper
+import com.example.util.SecureWindowGuard
+import com.example.util.VaultCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileNotFoundException
-import java.util.UUID
+import java.nio.ByteBuffer
 
 private const val VIEWER_TAG = "InAppAttachmentViewer"
 
@@ -109,13 +111,26 @@ fun InAppAttachmentViewerScreen(
     mimeType: String?,
     headerColor: Color,
     onClose: () -> Unit,
-    onReplaceAttachment: ((newUri: String, newName: String, newMime: String) -> Unit)? = null
+    onReplaceAttachment: ((newUri: String, newName: String, newMime: String) -> Unit)? = null,
+    screenshotProtectionEnabled: Boolean = true
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val scope = rememberCoroutineScope()
+    val activity = context as? android.app.Activity
 
     BackHandler(onBack = onClose)
+
+    DisposableEffect(activity, screenshotProtectionEnabled) {
+        if (screenshotProtectionEnabled) {
+            SecureWindowGuard.acquire(activity)
+        }
+        onDispose {
+            if (screenshotProtectionEnabled) {
+                SecureWindowGuard.release(activity)
+            }
+        }
+    }
 
     var activeUri by remember(attachmentUri) { mutableStateOf(attachmentUri) }
     var activeName by remember(attachmentName) { mutableStateOf(attachmentName) }
@@ -541,7 +556,7 @@ private fun loadAttachment(
     val uri = Uri.parse(rawUri)
     val localFile = AttachmentStorageHelper.resolveLocalFile(uri)
     if (localFile != null && (!localFile.exists() || localFile.length() <= 0L)) {
-        Log.e(VIEWER_TAG, "Local attachment file missing or empty: ${localFile.absolutePath}")
+        Log.e(VIEWER_TAG, "Local attachment file missing or empty")
         return AttachmentLoadResult.Error(strings.attachmentMissingError)
     }
 
@@ -554,17 +569,17 @@ private fun loadAttachment(
         AttachmentStorageHelper.openSourceStream(context, uri)?.use { stream ->
             AttachmentStorageHelper.hasPdfMagicBytes(stream)
         } ?: run {
-            Log.e(VIEWER_TAG, "Unable to open attachment stream (missing or permission revoked): $rawUri")
+            Log.e(VIEWER_TAG, "Unable to open attachment stream (missing or permission revoked)")
             return AttachmentLoadResult.Error(strings.attachmentMissingError)
         }
     } catch (e: SecurityException) {
-        Log.e(VIEWER_TAG, "SecurityException reading attachment $rawUri", e)
+        Log.e(VIEWER_TAG, "SecurityException reading attachment")
         return AttachmentLoadResult.Error(strings.attachmentMissingError)
     } catch (e: FileNotFoundException) {
-        Log.e(VIEWER_TAG, "FileNotFoundException reading attachment $rawUri", e)
+        Log.e(VIEWER_TAG, "FileNotFoundException reading attachment")
         return AttachmentLoadResult.Error(strings.attachmentMissingError)
     } catch (e: Exception) {
-        Log.e(VIEWER_TAG, "Unexpected error probing attachment $rawUri", e)
+        Log.e(VIEWER_TAG, "Unexpected error probing attachment: ${e.javaClass.simpleName}")
         false
     }
 
@@ -638,59 +653,36 @@ private class PdfSession(
 }
 
 private fun openPdfSession(context: Context, uri: Uri, localFile: File?): PdfSession? {
-    // 1. Direct local seekable file
-    if (localFile != null && localFile.exists() && localFile.length() > 0L) {
-        return try {
-            val pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
-            PdfSession(pfd, PdfRenderer(pfd))
-        } catch (e: Exception) {
-            Log.e(VIEWER_TAG, "Failed opening local PDF file ${localFile.absolutePath}", e)
-            null
-        }
-    }
-
-    // 2. Try opening content:// descriptor directly
-    try {
-        val pfd = context.contentResolver.openFileDescriptor(uri, "r")
-        if (pfd != null) {
-            try {
-                return PdfSession(pfd, PdfRenderer(pfd))
-            } catch (renderErr: Exception) {
-                Log.w(VIEWER_TAG, "Direct PdfRenderer failed on $uri (${renderErr.message}); copying to temp cache")
-                runCatching { pfd.close() }
-            }
-        }
-    } catch (e: Exception) {
-        Log.w(VIEWER_TAG, "openFileDescriptor failed for $uri (${e.message}); trying stream copy")
-    }
-
-    // 3. Copy non-seekable content:// stream to a temp cache file before opening PdfRenderer
+    val pair = AttachmentStorageHelper.openDecryptedPdfFd(context, uri) ?: return null
+    val (pfd, tempCopy) = pair
     return try {
-        val cacheDir = File(context.cacheDir, "pdf_preview").apply { mkdirs() }
-        val tempFile = File(cacheDir, "preview_${UUID.randomUUID()}.pdf")
-        val bytes = AttachmentStorageHelper.openSourceStream(context, uri)?.use { input ->
-            tempFile.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        if (bytes <= 0L || !tempFile.exists() || tempFile.length() <= 0L) {
-            tempFile.delete()
-            return null
-        }
-        val pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
-        PdfSession(pfd, PdfRenderer(pfd), tempCopy = tempFile)
+        PdfSession(pfd, PdfRenderer(pfd), tempCopy = tempCopy)
     } catch (e: Exception) {
-        Log.e(VIEWER_TAG, "Fallback cached PDF copy failed for $uri", e)
+        Log.w(VIEWER_TAG, "PdfRenderer failed (${e.javaClass.simpleName})")
+        runCatching { pfd.close() }
+        tempCopy?.let { runCatching { it.delete() } }
         null
     }
 }
 
 private fun decodeImageBitmap(context: Context, uri: Uri, localFile: File?): Bitmap? {
+    val isEncryptedLocal = localFile != null && localFile.exists() &&
+        (AttachmentStorageHelper.isInsideAttachmentsDir(context, localFile) || VaultCrypto.isEncryptedFile(localFile))
     // 1. Modern single-pass ImageDecoder on API 28+ (supports HEIC/HEIF/WebP/PNG/JPEG + auto EXIF)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val decoded = runCatching {
-            val source = if (localFile != null && localFile.exists()) {
-                ImageDecoder.createSource(localFile)
-            } else {
-                ImageDecoder.createSource(context.contentResolver, uri)
+            val source = when {
+                isEncryptedLocal -> {
+                    val plain = AttachmentStorageHelper.openSourceStream(context, uri)?.use { it.readBytes() }
+                        ?: return@runCatching null
+                    ImageDecoder.createSource(ByteBuffer.wrap(plain))
+                }
+                localFile != null && localFile.exists() -> {
+                    ImageDecoder.createSource(localFile)
+                }
+                else -> {
+                    ImageDecoder.createSource(context.contentResolver, uri)
+                }
             }
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -704,7 +696,7 @@ private fun decodeImageBitmap(context: Context, uri: Uri, localFile: File?): Bit
                 }
             }
         }.onFailure { e ->
-            Log.w(VIEWER_TAG, "ImageDecoder failed for $uri (${e.message}); falling back to BitmapFactory")
+            Log.w(VIEWER_TAG, "ImageDecoder failed (${e.javaClass.simpleName}); falling back to BitmapFactory")
         }.getOrNull()
         if (decoded != null) return decoded
     }
@@ -748,7 +740,7 @@ private fun decodeImageBitmap(context: Context, uri: Uri, localFile: File?): Bit
             rotated
         }
     } catch (e: Exception) {
-        Log.e(VIEWER_TAG, "BitmapFactory fallback failed for $uri", e)
+        Log.e(VIEWER_TAG, "BitmapFactory fallback failed: ${e.javaClass.simpleName}")
         null
     }
 }

@@ -185,16 +185,22 @@ fun PaymentsScreen(
         methods.firstOrNull { it.id == selectedMethodId } ?: methods.firstOrNull()
     }
 
-    val parsedAmount = amountInput.replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    val appliedRate = when (selectedCurrency) {
-        PaymentCurrency.USD -> bcvRates.usdToVes
-        PaymentCurrency.EUR -> bcvRates.eurToVes
-        PaymentCurrency.VES -> 1.0
+    val parsedAmount = remember(amountInput) {
+        amountInput.replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
     }
-    val equivalentVes = when (selectedCurrency) {
-        PaymentCurrency.USD -> parsedAmount * bcvRates.usdToVes
-        PaymentCurrency.EUR -> parsedAmount * bcvRates.eurToVes
-        PaymentCurrency.VES -> parsedAmount
+    val appliedRate = remember(selectedCurrency, bcvRates) {
+        when (selectedCurrency) {
+            PaymentCurrency.USD -> bcvRates.usdToVes
+            PaymentCurrency.EUR -> bcvRates.eurToVes
+            PaymentCurrency.VES -> 1.0
+        }
+    }
+    val equivalentVes = remember(parsedAmount, selectedCurrency, bcvRates) {
+        when (selectedCurrency) {
+            PaymentCurrency.USD -> parsedAmount * bcvRates.usdToVes
+            PaymentCurrency.EUR -> parsedAmount * bcvRates.eurToVes
+            PaymentCurrency.VES -> parsedAmount
+        }
     }
 
     Scaffold(
@@ -533,7 +539,11 @@ fun PaymentsScreen(
                                 )
                             }
                         } else {
-                            items(methods, key = { it.id }) { method ->
+                            items(
+                                items = methods,
+                                key = { it.id },
+                                contentType = { "payment_method" }
+                            ) { method ->
                                 PaymentMethodFullCard(
                                     method = method,
                                     selected = activeMethod?.id == method.id,
@@ -592,7 +602,11 @@ fun PaymentsScreen(
                             }
                         }
                     }
-                    items(logs, key = { it.id }) { log ->
+                    items(
+                        items = logs,
+                        key = { it.id },
+                        contentType = { "payment_log" }
+                    ) { log ->
                         PaymentLogRow(
                             log = log,
                             onConfirm = { confirmLogItem = log },
@@ -1033,51 +1047,95 @@ fun PaymentMethodEditorBottomSheet(
     var scanStatus by remember { mutableStateOf<String?>(null) }
     var scanIsError by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingConsentUri by remember { mutableStateOf<Uri?>(null) }
+    var showAiConsentDialog by remember { mutableStateOf(false) }
 
-    fun runAiPaymentScan(uri: Uri) {
+    fun executeAiPaymentScan(uri: Uri) {
         scope.launch {
-            isScanning = true
-            scanStatus = strings.scanCroppingStatus
-            scanIsError = false
-            val bitmap = com.example.util.DocumentImageProcessor.processBitmapForAi(context, uri)
-                ?: DocumentScannerService.decodeScaledBitmap(context, uri)
-            if (bitmap == null) {
-                isScanning = false
-                scanIsError = true
-                scanStatus = "No se pudo leer la imagen seleccionada."
-                return@launch
-            }
-            scanStatus = strings.scanningPhoto
-            val result = scanner.scanPaymentMethod(bitmap)
-            isScanning = false
-            result.onSuccess { scanned ->
-                methodType = scanned.methodType
-                selectedBank = VenezuelanBanks.byCode(scanned.bankCode)
-                if (scanned.alias.isNotBlank()) alias = scanned.alias
-                if (scanned.phoneNumber.isNotBlank()) phone = scanned.phoneNumber
-                if (scanned.accountNumber.isNotBlank()) accountNumber = scanned.accountNumber
-                if (scanned.taxId.isNotBlank()) {
-                    val (p, d) = parsePrefixedId(scanned.taxId, RIF_PREFIXES, "V")
-                    taxIdPrefix = p
-                    taxIdDigits = d
-                }
-                if (scanned.holderName.isNotBlank()) holderName = scanned.holderName
+            try {
+                isScanning = true
+                scanStatus = strings.scanCroppingStatus
                 scanIsError = false
-                scanStatus = strings.scanSuccess
-                showError = false
-            }.onFailure { err ->
-                scanIsError = true
-                scanStatus = err.localizedMessage ?: "No se pudieron extraer los datos bancarios."
+                val bitmap = com.example.util.DocumentImageProcessor.processBitmapForAi(context, uri)
+                    ?: DocumentScannerService.decodeScaledBitmap(context, uri)
+                if (bitmap == null) {
+                    isScanning = false
+                    scanIsError = true
+                    scanStatus = "No se pudo leer la imagen seleccionada."
+                    return@launch
+                }
+                scanStatus = strings.scanningPhoto
+                val result = scanner.scanPaymentMethod(bitmap)
+                isScanning = false
+                result.onSuccess { scanned ->
+                    methodType = scanned.methodType
+                    selectedBank = VenezuelanBanks.byCode(scanned.bankCode)
+                    if (scanned.alias.isNotBlank()) alias = scanned.alias
+                    if (scanned.phoneNumber.isNotBlank()) phone = scanned.phoneNumber
+                    if (scanned.accountNumber.isNotBlank()) accountNumber = scanned.accountNumber
+                    if (scanned.taxId.isNotBlank()) {
+                        val (p, d) = parsePrefixedId(scanned.taxId, RIF_PREFIXES, "V")
+                        taxIdPrefix = p
+                        taxIdDigits = d
+                    }
+                    if (scanned.holderName.isNotBlank()) holderName = scanned.holderName
+                    scanIsError = false
+                    scanStatus = strings.scanSuccess
+                    showError = false
+                }.onFailure { err ->
+                    scanIsError = true
+                    scanStatus = err.localizedMessage ?: "No se pudieron extraer los datos bancarios."
+                }
+            } finally {
+                com.example.util.VaultCrypto.deleteTempScanUri(context, uri)
             }
         }
+    }
+
+    fun runAiPaymentScan(uri: Uri) {
+        if (com.example.data.legal.AiPrivacyConsentStore.hasConsented(
+                context,
+                com.example.data.legal.AiConsentPurpose.PAYMENT_SCAN
+            )
+        ) {
+            executeAiPaymentScan(uri)
+        } else {
+            pendingConsentUri = uri
+            showAiConsentDialog = true
+        }
+    }
+
+    if (showAiConsentDialog) {
+        val targetUri = pendingConsentUri
+        com.example.data.legal.AiPhotoConsentDialog(
+            purpose = com.example.data.legal.AiConsentPurpose.PAYMENT_SCAN,
+            isSpanish = strings.cancel == "Cancelar",
+            onAccept = {
+                com.example.data.legal.AiPrivacyConsentStore.recordConsent(
+                    context,
+                    com.example.data.legal.AiConsentPurpose.PAYMENT_SCAN
+                )
+                showAiConsentDialog = false
+                pendingConsentUri = null
+                if (targetUri != null) executeAiPaymentScan(targetUri)
+            },
+            onDecline = {
+                showAiConsentDialog = false
+                pendingConsentUri = null
+                com.example.util.VaultCrypto.deleteTempScanUri(context, targetUri)
+            }
+        )
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         val uri = pendingCameraUri
+        pendingCameraUri = null
         if (success && uri != null) {
             runAiPaymentScan(uri)
+        } else {
+            com.example.util.VaultCrypto.deleteTempScanUri(context, uri)
         }
     }
 

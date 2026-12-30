@@ -231,6 +231,12 @@ class IdgitalViewModel(
         }
     }
 
+    fun rehashBackupPinIfNeeded(pin: String, profile: UserProfile?) {
+        if (profile != null && BiometricHelper.needsPinRehash(profile.pinHash)) {
+            setBackupPin(pin)
+        }
+    }
+
     fun clearBackupPin() {
         viewModelScope.launch {
             repository.updateProfileFields(
@@ -309,7 +315,14 @@ class IdgitalViewModel(
                         val file = com.example.util.AttachmentStorageHelper.resolveLocalFile(
                             android.net.Uri.parse(attachmentUri)
                         )
-                        if (file != null && file.exists() && file.absolutePath.contains("/attachments/")) {
+                        val sep = java.io.File.separator
+                        val canonical = file?.canonicalPath.orEmpty()
+                        if (file != null &&
+                            file.exists() &&
+                            file.isFile &&
+                            file.parentFile?.name == "attachments" &&
+                            canonical.contains("${sep}files${sep}attachments${sep}")
+                        ) {
                             file.delete()
                         }
                     }

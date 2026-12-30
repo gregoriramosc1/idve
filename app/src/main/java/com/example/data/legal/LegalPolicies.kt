@@ -28,7 +28,7 @@ data class LegalPolicyDocument(
 )
 
 object LegalPolicies {
-    const val CURRENT_VERSION = "2026.1"
+    const val CURRENT_VERSION = "2026.2"
 
     fun getDocument(type: LegalPolicyType, language: AppLanguage): LegalPolicyDocument {
         return when (language) {
@@ -46,32 +46,32 @@ object LegalPolicies {
             title = "Términos y Condiciones de Uso",
             shortTitle = "Términos y Condiciones",
             subtitle = "Condiciones para el uso de la billetera digital iDve — Identidad Digital Venezolana.",
-            effectiveDate = "2026-01-01",
+            effectiveDate = "2026-12-29",
             version = CURRENT_VERSION,
             sections = listOf(
                 LegalSection(
-                    heading = "1. Objeto del servicio",
-                    body = "iDve (Identidad Digital Venezolana) es una aplicación personal para organizar copias digitales de documentos de identidad, registros fiscales, licencias y datos de pago rápido (Pago Móvil y transferencias) en Venezuela. iDve no sustituye los documentos físicos ni actúa como ente emisor oficial (SAIME, SENIAT, INTT, SAREN, SACS)."
+                    heading = "1. Objeto del servicio e independencia institucional",
+                    body = "iDve (Identidad Digital Venezolana) es una aplicación personal para organizar copias digitales de documentos de identidad, registros fiscales, licencias y datos de pago rápido (Pago Móvil y transferencias). iDve NO sustituye documentos físicos ni está afiliada, autorizada ni conectada con SAIME, SENIAT, INTT, IVSS, SAREN, SACS, BCV ni con ningún banco o entidad financiera."
                 ),
                 LegalSection(
                     heading = "2. Registro y seguridad de la cuenta",
-                    body = "Puedes acceder mediante tu cuenta de Google o mediante registro manual con correo electrónico y contraseña. Eres responsable de mantener la confidencialidad de tus credenciales, activar el bloqueo biométrico o PIN de respaldo y notificar cualquier uso no autorizado."
+                    body = "Puedes acceder mediante tu cuenta de Google o mediante registro manual con correo electrónico y contraseña a través de Firebase Authentication. Eres responsable de mantener la confidencialidad de tus credenciales, activar el bloqueo biométrico o PIN de respaldo y resguardar tu dispositivo."
                 ),
                 LegalSection(
-                    heading = "3. Exactitud de la información",
-                    body = "La función de escaneo automático con fotografía utiliza reconocimiento asistido para facilitar el llenado de campos. Es tu responsabilidad revisar y verificar cada número, nombre y fecha (emisión, última actualización o vencimiento) antes de guardar o presentar un documento."
+                    heading = "3. Escáner de fotos y comparación facial asistida (Google Gemini)",
+                    body = "El llenado manual y el escaneo de códigos QR funcionan directamente en tu teléfono. Cuando decides usar el escáner con foto (documentos, capturas de pago o etiquetas de envío) o la comparación facial de verificación (Cédula + selfie), las imágenes seleccionadas se transmiten cifradas por HTTPS al servicio Google Gemini mediante Firebase AI Logic únicamente para extraer texto visible o comparar rasgos faciales. Antes de enviar cualquier imagen te pedimos consentimiento explícito. La verificación facial es una comparación visual asistida y NO constituye validación oficial del SAIME. Revisa siempre cada número, nombre y fecha antes de guardar o presentar un documento."
                 ),
                 LegalSection(
                     heading = "4. Uso permitido y Modo Autoridad",
-                    body = "El Modo Autoridad permite mostrar únicamente un documento seleccionado manteniendo bloqueado el resto de la billetera. Te comprometes a utilizar la aplicación conforme a la ley vigente y a no cargar documentos falsificados, alterados o pertenecientes a terceros sin autorización."
+                    body = "El Modo Autoridad permite mostrar únicamente un documento seleccionado manteniendo bloqueado el resto de la billetera con biometría o PIN. Te comprometes a utilizar la aplicación conforme a la ley vigente y a no cargar documentos falsificados, alterados o pertenecientes a terceros sin autorización."
                 ),
                 LegalSection(
                     heading = "5. Pagos y tasa de referencia BCV",
-                    body = "La calculadora BCV muestra tasas oficiales o manuales con fines informativos para facilitar el cálculo de montos y la preparación de datos de Pago Móvil. iDve no procesa ni custodia dinero, ni realiza débitos bancarios directos."
+                    body = "iDve NO se conecta con bancos, NO consulta saldos, NO custodia dinero y NO realiza débitos ni transferencias. Los botones de Pago Móvil solo copian texto o preparan un borrador SMS en tu teléfono. La calculadora muestra una tasa referencial USD/EUR obtenida de una fuente pública de terceros (ve.dolarapi.com) o ingresada manualmente por ti."
                 ),
                 LegalSection(
                     heading = "6. Actualizaciones y vigencia",
-                    body = "Podemos actualizar estos términos para reflejar mejoras técnicas o requisitos legales. El uso continuo de iDve tras la publicación de una nueva versión implica la aceptación de las condiciones actualizadas."
+                    body = "Podemos actualizar estos términos para reflejar mejoras técnicas, de privacidad o requisitos legales. Cuando cambie la versión de las políticas te mostraremos las condiciones actualizadas."
                 )
             )
         )
@@ -80,33 +80,33 @@ object LegalPolicies {
             type = type,
             title = "Política de Privacidad",
             shortTitle = "Política de Privacidad",
-            subtitle = "Cómo recopilamos, usamos y resguardamos tu información dentro de iDve.",
-            effectiveDate = "2026-01-01",
+            subtitle = "Cómo recopilamos, usamos, enviamos y resguardamos tu información dentro de iDve.",
+            effectiveDate = "2026-12-29",
             version = CURRENT_VERSION,
             sections = listOf(
                 LegalSection(
                     heading = "1. Información que recopilamos",
-                    body = "Recopilamos únicamente los datos necesarios para brindarte el servicio: tu nombre, correo electrónico, foto de perfil pública si inicias sesión con Google, preferencias de la app (tema, idioma, bloqueo) y los documentos o métodos de pago que decidas registrar voluntariamente."
+                    body = "Recopilamos únicamente los datos necesarios para brindarte el servicio: tu nombre, correo electrónico, foto de perfil pública si inicias sesión con Google, preferencias de la app (tema, idioma, bloqueo) y los documentos, métodos de pago o guías que decidas registrar voluntariamente."
                 ),
                 LegalSection(
                     heading = "2. Contraseñas y autenticación",
-                    body = "iDve nunca almacena tu contraseña en texto plano en tu dispositivo. La autenticación se gestiona mediante proveedores seguros (Firebase Authentication / Google Identity) únicamente para identificar tu cuenta, y tu PIN local se protege mediante hash SHA-256 con sal aleatoria."
+                    body = "iDve nunca almacena tu contraseña en texto plano en tu dispositivo. La autenticación se gestiona mediante Firebase Authentication / Google Identity únicamente para identificar tu cuenta. Tu PIN de respaldo local se protege con PBKDF2-HMAC-SHA256 (120.000 iteraciones y sal aleatoria) y bloqueo temporal tras intentos fallidos."
                 ),
                 LegalSection(
                     heading = "3. Uso de cámara, galería y archivos",
-                    body = "Solo accedemos a las fotografías o archivos PDF que tú seleccionas explícitamente mediante la cámara o el selector seguro del sistema. No escaneamos tu galería en segundo plano ni solicitamos permisos amplios de almacenamiento."
+                    body = "Solo accedemos a las fotografías o archivos PDF que tú seleccionas explícitamente mediante la cámara o el selector seguro del sistema. No escaneamos tu galería en segundo plano ni solicitamos permisos amplios de almacenamiento. Las fotos temporales de escaneo y selfie se eliminan de la memoria caché tras finalizar."
                 ),
                 LegalSection(
-                    heading = "4. Procesamiento de escaneo inteligente",
-                    body = "Cuando utilizas la opción de autocompletar con foto, la imagen recortada se analiza temporalmente para extraer campos de texto (número, titular, emisor y fechas). No utilizamos tus documentos para publicidad ni los vendemos a terceros."
+                    heading = "4. Envío explícito de imágenes a Google Gemini",
+                    body = "Tus documentos guardados NO se sincronizan ni se suben a un servidor externo. Únicamente cuando pulsas escanear una foto (documento, captura bancaria o etiqueta de envío) o iniciar la comparación facial, y tras aceptar el aviso de consentimiento, esa imagen se envía cifrada por HTTPS a Google Gemini (Firebase AI Logic) para su lectura o comparación puntual. No usamos tus imágenes para publicidad ni las vendemos a terceros. Si prefieres no enviar fotos, puedes llenar todos los formularios manualmente y usar el lector QR local."
                 ),
                 LegalSection(
-                    heading = "5. Compartir información",
-                    body = "Tus documentos y métodos de pago son estrictamente privados y solo se comparten cuando tú pulsas explícitamente el botón de compartir hacia la aplicación que elijas (WhatsApp, Telegram, correo, etc.)."
+                    heading = "5. Conexiones externas y compartición",
+                    body = "iDve no tiene conexión directa con bancos, SAIME, SENIAT, INTT, IVSS ni con el portal oficial del BCV. Solo realizamos peticiones HTTPS para autenticar tu sesión (Firebase Auth), consultar tasas referenciales públicas (ve.dolarapi.com) y procesar las fotos que tú autorizas enviar a Google Gemini. Solo compartes documentos o datos bancarios cuando tú pulsas explícitamente el botón Compartir."
                 ),
                 LegalSection(
                     heading = "6. Retención y eliminación",
-                    body = "Puedes eliminar en cualquier momento documentos, métodos de pago, historial, guías o copias adjuntas desde la aplicación. Al no sincronizarse fuera del teléfono, toda tu información depende de la memoria del dispositivo y se elimina por completo si desinstalas la app."
+                    body = "Puedes eliminar en cualquier momento documentos, métodos de pago, historial, guías o copias adjuntas desde la aplicación. Al no sincronizarse tus registros fuera del teléfono, toda tu información local depende del dispositivo y se elimina por completo si desinstalas la app."
                 )
             )
         )
@@ -115,29 +115,29 @@ object LegalPolicies {
             type = type,
             title = "Política de Protección de Datos",
             shortTitle = "Protección de Datos",
-            subtitle = "Medidas técnicas y derechos del titular sobre sus datos personales.",
-            effectiveDate = "2026-01-01",
+            subtitle = "Medidas técnicas de cifrado y derechos del titular sobre sus datos personales.",
+            effectiveDate = "2026-12-29",
             version = CURRENT_VERSION,
             sections = listOf(
                 LegalSection(
-                    heading = "1. Almacenamiento local y aislamiento por cuenta",
-                    body = "Todos tus documentos, archivos adjuntos, métodos de pago, historial y guías se guardan exclusivamente de forma local en el almacenamiento privado de tu teléfono, sin sincronización externa. Cada registro queda aislado bajo el identificador de la cuenta con la que iniciaste sesión."
+                    heading = "1. Almacenamiento local cifrado y aislamiento por cuenta",
+                    body = "Tus registros (documentos, métodos de pago, historial y guías) se guardan en el almacenamiento privado del teléfono, aislados por identificador de cuenta y sin sincronización externa. Los archivos adjuntos (fotos y PDF), el estado de sesión local y el resultado de verificación visual se cifran en reposo con AES-256-GCM usando una clave resguardada en Android Keystore."
                 ),
                 LegalSection(
-                    heading = "2. Protección y controles locales",
-                    body = "Las comunicaciones de inicio de sesión y verificación de tasas BCV viajan cifradas (HTTPS/TLS). Además, iDve incluye bloqueo automático con huella o credencial del dispositivo al salir y volver a la app, bloqueo individual por documento y protección contra capturas en Modo Autoridad."
+                    heading = "2. Cifrado en tránsito y controles locales",
+                    body = "Toda comunicación de red exige cifrado HTTPS/TLS (el tráfico HTTP sin cifrar está bloqueado). Además, iDve incluye bloqueo automático con biometría o credencial del dispositivo, PIN de respaldo con PBKDF2-HMAC-SHA256 y espera progresiva ante intentos fallidos, bloqueo individual por documento, portapapeles marcado como sensible y protección contra capturas (FLAG_SECURE) en visores y Modo Autoridad."
                 ),
                 LegalSection(
-                    heading = "3. Principio de minimización",
-                    body = "Solicitamos exclusivamente la información indispensable para el funcionamiento de tu billetera digital. Los archivos PDF, imágenes adjuntas y registros permanecen únicamente en el espacio privado de la aplicación en tu dispositivo y se borran al desinstalarla."
+                    heading = "3. Tratamiento de fotos enviadas a Google Gemini",
+                    body = "El envío puntual de fotos al servicio Google Gemini (Firebase AI Logic) es opcional y requiere consentimiento expreso antes del primer uso. La selfie capturada para comparación visual se elimina del almacenamiento temporal al terminar el proceso y NO se almacena en el historial del dispositivo."
                 ),
                 LegalSection(
                     heading = "4. Derechos de acceso, rectificación y supresión",
-                    body = "Como titular de tus datos, tienes derecho a consultar, corregir, actualizar o eliminar toda tu información personal en cualquier momento directamente desde las pantallas de Documentos, Pagos y Configuración."
+                    body = "Como titular de tus datos, tienes derecho a consultar, corregir, actualizar o eliminar toda tu información personal en cualquier momento directamente desde Documentos, Pagos, Envíos y Configuración."
                 ),
                 LegalSection(
-                    heading = "5. Recuperación de cuenta y consentimiento",
-                    body = "Registramos tu aceptación de estas políticas junto con la versión y fecha correspondiente. Puedes revocar el acceso en cualquier momento cerrando sesión o eliminando tus registros, y recuperar el acceso a tu cuenta mediante correo de restablecimiento."
+                    heading = "5. Consentimiento y límites del servicio",
+                    body = "Registramos la versión y fecha de aceptación de estas políticas y tu consentimiento para el análisis de fotos. Puedes cerrar sesión en cualquier momento (lo que borra también los archivos temporales en caché). Recuerda que iDve es una herramienta personal sin conexión oficial con bancos ni entes públicos."
                 ),
                 LegalSection(
                     heading = "6. Contacto de soporte",
@@ -153,32 +153,32 @@ object LegalPolicies {
             title = "Terms and Conditions of Use",
             shortTitle = "Terms & Conditions",
             subtitle = "Rules governing the use of the iDve — Identidad Digital Venezolana digital wallet.",
-            effectiveDate = "2026-01-01",
+            effectiveDate = "2026-12-29",
             version = CURRENT_VERSION,
             sections = listOf(
                 LegalSection(
-                    heading = "1. Purpose of the service",
-                    body = "iDve is a personal digital wallet designed to organize digital copies of identity documents, tax records, licenses, and quick payment details (Pago Móvil and bank transfers). iDve does not replace physical documents or act as an official issuing authority."
+                    heading = "1. Purpose and institutional independence",
+                    body = "iDve is a personal digital wallet for organizing digital copies of identity documents, tax records, licenses, and quick payment details (Pago Móvil and bank transfers). iDve does NOT replace physical documents and is NOT affiliated with, endorsed by, or connected to SAIME, SENIAT, INTT, IVSS, SAREN, SACS, BCV, or any bank or financial institution."
                 ),
                 LegalSection(
                     heading = "2. Registration and account security",
-                    body = "You may access iDve with your Google account or via manual email and password registration. You are responsible for keeping your credentials confidential, enabling biometric or PIN lock, and reporting unauthorized access."
+                    body = "You may access iDve with your Google account or via manual email and password registration through Firebase Authentication. You are responsible for keeping your credentials confidential, enabling biometric or backup PIN lock, and securing your device."
                 ),
                 LegalSection(
-                    heading = "3. Accuracy of scanned information",
-                    body = "Photo auto-fill helps pre-populate document fields. You are responsible for reviewing and confirming every number, name, and date (issue, last updated, or expiry) before saving or presenting a document."
+                    heading = "3. Photo scanning & assisted face check (Google Gemini)",
+                    body = "Manual entry and live QR scanning run entirely on your device. When you choose photo auto-fill (documents, payment screenshots, or shipping labels) or assisted facial comparison (Cédula + selfie), the selected images are sent over HTTPS to Google Gemini via Firebase AI Logic strictly to read visible text or compare facial traits. Explicit consent is requested before any photo is sent. Facial comparison is an assisted visual check and is NOT an official SAIME verification. Always review extracted numbers, names, and dates before saving."
                 ),
                 LegalSection(
                     heading = "4. Permitted use & Authority Mode",
-                    body = "Authority Mode lets you display a single selected document while keeping the rest of your wallet locked. You agree to use the app lawfully and not to upload falsified or unauthorized documents."
+                    body = "Authority Mode lets you display a single selected document while keeping the rest of your wallet locked with biometrics or PIN. You agree to use the app lawfully and not to upload falsified or unauthorized documents."
                 ),
                 LegalSection(
                     heading = "5. Payments & BCV reference rate",
-                    body = "The BCV calculator shows reference or manual exchange rates to help estimate amounts and prepare Pago Móvil details. iDve does not hold funds or execute direct bank transfers."
+                    body = "iDve does NOT connect to banks, check balances, hold funds, or execute transfers. Pago Móvil actions only copy text or prepare an SMS draft on your phone. The calculator uses a public third-party reference feed (ve.dolarapi.com) or a manual rate entered by you."
                 ),
                 LegalSection(
                     heading = "6. Updates",
-                    body = "We may update these terms as the app evolves or legal obligations change. Continued use after an update indicates acceptance of the revised terms."
+                    body = "We may update these terms as features, privacy disclosures, or legal obligations evolve. Updated versions are clearly dated and shown in Settings."
                 )
             )
         )
@@ -187,33 +187,33 @@ object LegalPolicies {
             type = type,
             title = "Privacy Policy",
             shortTitle = "Privacy Policy",
-            subtitle = "How we collect, use, and protect your information inside iDve.",
-            effectiveDate = "2026-01-01",
+            subtitle = "How we collect, transmit, use, and protect your information inside iDve.",
+            effectiveDate = "2026-12-29",
             version = CURRENT_VERSION,
             sections = listOf(
                 LegalSection(
                     heading = "1. Information we collect",
-                    body = "We collect only what is needed to deliver the service: your name, email, Google profile photo when signing in with Google, app preferences, and the documents or payment methods you voluntarily store."
+                    body = "We collect only what is needed to deliver the service: your name, email, public Google profile photo when signing in with Google, app preferences, and the documents, payment methods, or tracking entries you voluntarily save."
                 ),
                 LegalSection(
                     heading = "2. Passwords and authentication",
-                    body = "iDve never stores plaintext passwords on your device. Authentication is handled by Firebase Authentication / Google Identity strictly to identify your account, and any local backup PIN is stored as a salted SHA-256 hash."
+                    body = "iDve never stores plaintext passwords on your device. Authentication is handled by Firebase Authentication / Google Identity strictly to identify your account. Your local backup PIN is protected with PBKDF2-HMAC-SHA256 (120,000 iterations with random salt) and escalating lockout after failed attempts."
                 ),
                 LegalSection(
                     heading = "3. Camera, gallery, and files",
-                    body = "We only access photos or PDFs you explicitly select via the camera or system file picker. We do not scan your gallery in the background or request broad storage permissions."
+                    body = "We only access photos or PDFs you explicitly select via the camera or system picker. We do not scan your gallery in the background or request broad storage permissions. Temporary scan and selfie files are deleted from cache when finished."
                 ),
                 LegalSection(
-                    heading = "4. Smart scan processing",
-                    body = "When you use photo auto-fill, the cropped image is analyzed solely to extract visible text fields. Your documents are never used for ads or sold to third parties."
+                    heading = "4. Explicit image transmission to Google Gemini",
+                    body = "Your saved vault documents are NOT synced or uploaded to an external server. Only when you explicitly tap photo scan (document, payment screenshot, or shipping label) or assisted facial comparison, and after accepting the consent prompt, that image is transmitted over HTTPS to Google Gemini (Firebase AI Logic) strictly for extraction or visual comparison. Images are never used for ads or sold. You may decline and use manual entry or local QR scanning instead."
                 ),
                 LegalSection(
-                    heading = "5. Sharing",
-                    body = "Your documents and payment methods remain private unless you explicitly tap Share and choose a destination app."
+                    heading = "5. External connections and sharing",
+                    body = "iDve does NOT connect to banks, SAIME, SENIAT, INTT, IVSS, or the official BCV portal. Network requests over HTTPS are limited to authentication (Firebase Auth), public reference exchange rates (ve.dolarapi.com), and image scans you explicitly consent to send to Google Gemini. Records are shared externally only when you tap Share."
                 ),
                 LegalSection(
                     heading = "6. Retention and deletion",
-                    body = "You can delete any document, payment method, history record, tracking guide, or local attachment inside the app at any time. Because records are not synced outside your phone, all data depends on device storage and is completely removed if you uninstall the app."
+                    body = "You can delete any document, payment method, history record, tracking guide, or local attachment inside the app at any time. Because records are not synced off your phone, uninstalling the app permanently removes all local data."
                 )
             )
         )
@@ -222,29 +222,29 @@ object LegalPolicies {
             type = type,
             title = "Data Protection Policy",
             shortTitle = "Data Protection",
-            subtitle = "Technical safeguards and data subject rights for your personal records.",
-            effectiveDate = "2026-01-01",
+            subtitle = "Encryption safeguards and data subject rights for your personal records.",
+            effectiveDate = "2026-12-29",
             version = CURRENT_VERSION,
             sections = listOf(
                 LegalSection(
-                    heading = "1. Local storage & per-account isolation",
-                    body = "All documents, attachments, payment methods, history logs, and tracking guides are stored exclusively on your device inside the app's private storage, with no external sync. Every record is isolated under the signed-in account identifier."
+                    heading = "1. Encrypted local storage & per-account isolation",
+                    body = "Your records (documents, payment methods, history logs, and tracking guides) live inside the app's private storage, isolated by account ID with no external sync. Attached files (photos and PDFs), local session snapshots, and assisted verification results are encrypted at rest with AES-256-GCM using a key managed by Android Keystore."
                 ),
                 LegalSection(
-                    heading = "2. Encryption and local protection",
-                    body = "Sign-in requests and BCV rate checks use HTTPS/TLS encryption. iDve also provides automatic biometric/device-credential lock when returning to the app, individual document locks, and screenshot blocking in Authority Mode."
+                    heading = "2. Transport encryption & local controls",
+                    body = "All network traffic enforces HTTPS/TLS (cleartext HTTP is disabled). iDve also provides biometric/device-credential lock, PBKDF2-HMAC-SHA256 backup PIN with brute-force lockout, individual document locks, sensitive-flagged clipboard copies, and FLAG_SECURE screenshot protection across viewers and Authority Mode."
                 ),
                 LegalSection(
-                    heading = "3. Data minimization",
-                    body = "We only request information strictly necessary for wallet functionality. Attached PDFs, images, and records remain solely inside the app's private storage directory on your device and are deleted when the app is uninstalled."
+                    heading = "3. Handling of images sent to Google Gemini",
+                    body = "Sending photos to Google Gemini (Firebase AI Logic) is optional and gated behind explicit consent prior to first use. Temporary selfie captures are deleted right after comparison and are never persisted in local history."
                 ),
                 LegalSection(
                     heading = "4. Your rights",
-                    body = "You may access, correct, update, or delete your personal information directly from Documents, Payments, and Settings at any time."
+                    body = "You may access, correct, update, or delete your personal information directly from Documents, Payments, Shipments, and Settings at any time."
                 ),
                 LegalSection(
-                    heading = "5. Consent & account recovery",
-                    body = "We record your acceptance version and date for these policies. You may sign out at any time or recover access via password reset email."
+                    heading = "5. Consent & service boundaries",
+                    body = "We record the version and date of your policy acceptance and your photo-analysis consent. Signing out clears temporary cache files. Remember that iDve is a personal organizer with no official connection to banks or public agencies."
                 ),
                 LegalSection(
                     heading = "6. Privacy inquiries",

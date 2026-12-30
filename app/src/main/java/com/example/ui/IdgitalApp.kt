@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -64,10 +65,12 @@ import com.example.ui.components.PinVerificationDialog
 import com.example.ui.components.UnlockActionSheetDialog
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.strings
+import com.example.data.kyc.KycStore
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BiometricLockScreen
 import com.example.ui.screens.DocumentsScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.KycVerificationScreen
 import com.example.ui.screens.LockedDocumentViewerScreen
 import com.example.ui.screens.PaymentsScreen
 import com.example.ui.screens.SettingsScreen
@@ -249,6 +252,8 @@ private fun AuthenticatedIdgitalShell(
     var pendingUnlockMode by remember { mutableStateOf(ViewerMode.AUTHORITY_LOCKED) }
     var showDocPinDialog by remember { mutableStateOf(false) }
     var docPinError by remember { mutableStateOf<String?>(null) }
+    var showKycScreen by remember { mutableStateOf(false) }
+    var kycRecord by remember(userId) { mutableStateOf(KycStore.load(context, userId)) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var wasBackgrounded by remember { mutableStateOf(false) }
@@ -310,6 +315,7 @@ private fun AuthenticatedIdgitalShell(
                         val lockEnabled = profile?.appLockEnabled
                             ?: AppLockGuard.isAppLockEnabledCached(context, userId)
                         if (!suppressed && lockEnabled && isWalletUnlocked) {
+                            showKycScreen = false
                             bypassLockForShipments = activeDestination == AppDestination.SHIPMENTS
                             viewModel.lockWallet()
                         }
@@ -323,9 +329,11 @@ private fun AuthenticatedIdgitalShell(
     }
 
     fun performSignOut() {
+        showKycScreen = false
         bypassLockForShipments = false
         pendingPostUnlockDestination = null
         ShipmentReminderManager.clearAll(context)
+        com.example.util.VaultCrypto.purgeTemporaryCache(context)
         signOutUser(credentialManager, scope, onSignedOut)
     }
 
@@ -358,19 +366,43 @@ private fun AuthenticatedIdgitalShell(
             },
             onFallbackPin = {
                 if (profile?.hasBackupPin == true) {
+                    val waitSec = com.example.util.PinAttemptGuard.remainingLockoutSeconds(context)
                     pendingUnlockMode = mode
-                    docPinError = null
+                    docPinError = if (waitSec > 0) {
+                        if (activeLanguage == AppLanguage.ES) {
+                            "Demasiados intentos. Espera ${waitSec}s."
+                        } else {
+                            "Too many attempts. Wait ${waitSec}s."
+                        }
+                    } else null
                     showDocPinDialog = true
                 } else {
+                    // Fail closed: do NOT open a locked document without biometric/device lock or PIN
                     pendingPinTargetDocId = null
-                    viewModel.openDocumentViewer(doc.id, mode)
+                    viewModel.emitMessage(
+                        if (activeLanguage == AppLanguage.ES) {
+                            "Configura huella, bloqueo de pantalla o un PIN de respaldo en Ajustes para abrir documentos bloqueados."
+                        } else {
+                            "Configure fingerprint, screen lock, or a backup PIN in Settings to open locked documents."
+                        }
+                    )
                 }
             },
             onError = {
                 if (profile?.hasBackupPin == true) {
+                    val waitSec = com.example.util.PinAttemptGuard.remainingLockoutSeconds(context)
                     pendingUnlockMode = mode
-                    docPinError = null
+                    docPinError = if (waitSec > 0) {
+                        if (activeLanguage == AppLanguage.ES) {
+                            "Demasiados intentos. Espera ${waitSec}s."
+                        } else {
+                            "Too many attempts. Wait ${waitSec}s."
+                        }
+                    } else null
                     showDocPinDialog = true
+                } else {
+                    pendingPinTargetDocId = null
+                    viewModel.emitMessage(strings.biometricNotAvailable)
                 }
             }
         )
@@ -400,6 +432,7 @@ private fun AuthenticatedIdgitalShell(
                         }
                     },
                     onCreatePin = { pin -> viewModel.setBackupPin(pin) },
+                    onRehashPin = { pin -> viewModel.rehashBackupPinIfNeeded(pin, profile) },
                     onSignOut = { performSignOut() },
                     onOpenShipments = {
                         pendingPostUnlockDestination = null
@@ -430,7 +463,28 @@ private fun AuthenticatedIdgitalShell(
                             strings.deletedSuccessfully,
                             viewerDoc.attachmentUri
                         )
-                    }
+                    },
+                    onRehashPin = { pin -> viewModel.rehashBackupPinIfNeeded(pin, profile) }
+                )
+                return@CompositionLocalProvider
+            }
+
+            if (isWalletUnlocked && showKycScreen) {
+                KycVerificationScreen(
+                    documents = docsList,
+                    currentRecord = kycRecord,
+                    isSpanish = activeLanguage == AppLanguage.ES,
+                    onKycUpdated = { updated ->
+                        KycStore.save(context, userId, updated)
+                        kycRecord = updated
+                    },
+                    onNavigateToDocuments = { openEditor ->
+                        showKycScreen = false
+                        openDocEditorSignal = openEditor
+                        viewModel.navigate(AppDestination.DOCUMENTS)
+                    },
+                    onBack = { showKycScreen = false },
+                    screenshotProtectionEnabled = profile?.screenshotProtectionEnabled ?: true
                 )
                 return@CompositionLocalProvider
             }
@@ -445,13 +499,15 @@ private fun AuthenticatedIdgitalShell(
                 }
             }
 
-            val navItems = listOf(
-                Triple(AppDestination.HOME, strings.navHome, Icons.Rounded.Home to Icons.Outlined.Home),
-                Triple(AppDestination.DOCUMENTS, strings.navDocuments, Icons.Rounded.Badge to Icons.Outlined.Badge),
-                Triple(AppDestination.PAYMENTS, strings.navPayments, Icons.Rounded.AccountBalanceWallet to Icons.Outlined.AccountBalanceWallet),
-                Triple(AppDestination.SHIPMENTS, strings.shipments.navShipments, Icons.Rounded.LocalShipping to Icons.Outlined.LocalShipping),
-                Triple(AppDestination.SETTINGS, strings.navSettings, Icons.Rounded.Settings to Icons.Outlined.Settings),
-            )
+            val navItems = remember(strings) {
+                listOf(
+                    Triple(AppDestination.HOME, strings.navHome, Icons.Rounded.Home to Icons.Outlined.Home),
+                    Triple(AppDestination.DOCUMENTS, strings.navDocuments, Icons.Rounded.Badge to Icons.Outlined.Badge),
+                    Triple(AppDestination.PAYMENTS, strings.navPayments, Icons.Rounded.AccountBalanceWallet to Icons.Outlined.AccountBalanceWallet),
+                    Triple(AppDestination.SHIPMENTS, strings.shipments.navShipments, Icons.Rounded.LocalShipping to Icons.Outlined.LocalShipping),
+                    Triple(AppDestination.SETTINGS, strings.navSettings, Icons.Rounded.Settings to Icons.Outlined.Settings),
+                )
+            }
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val useNavRail = maxWidth >= 600.dp
@@ -518,7 +574,10 @@ private fun AuthenticatedIdgitalShell(
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             AnimatedContent(
                                 targetState = if (isWalletUnlocked) activeDestination else AppDestination.SHIPMENTS,
-                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                transitionSpec = {
+                                    fadeIn(animationSpec = tween(160)) togetherWith
+                                        fadeOut(animationSpec = tween(100))
+                                },
                                 label = "main_nav_transition"
                             ) { dest ->
                                 when (dest) {
@@ -531,6 +590,7 @@ private fun AuthenticatedIdgitalShell(
                                         isSyncingBcv = isSyncingBcv,
                                         onSyncBcv = { viewModel.syncBcvRates() },
                                         onLockWallet = {
+                                            showKycScreen = false
                                             bypassLockForShipments = false
                                             viewModel.lockWallet()
                                         },
@@ -553,7 +613,9 @@ private fun AuthenticatedIdgitalShell(
                                         },
                                         onQuickPresetClick = { amount, concept ->
                                             viewModel.openQuickPaymentPreset(amount, concept)
-                                        }
+                                        },
+                                        kycRecord = kycRecord,
+                                        onOpenKyc = { showKycScreen = true }
                                     )
 
                                     AppDestination.DOCUMENTS -> DocumentsScreen(
@@ -660,7 +722,9 @@ private fun AuthenticatedIdgitalShell(
                                         onCreateOrChangePin = { pin -> viewModel.setBackupPin(pin) },
                                         onRemovePin = { viewModel.clearBackupPin() },
                                         onSignOut = { performSignOut() },
-                                        onShowMessage = { msg -> viewModel.emitMessage(msg) }
+                                        onShowMessage = { msg -> viewModel.emitMessage(msg) },
+                                        kycRecord = kycRecord,
+                                        onOpenKyc = { showKycScreen = true }
                                     )
                                 }
                             }
@@ -727,14 +791,32 @@ private fun AuthenticatedIdgitalShell(
                         pendingPinTargetDocId = null
                     },
                     onPinSubmitted = { entered ->
-                        if (BiometricHelper.verifyPin(entered, profile?.pinSalt, profile?.pinHash)) {
+                        val waitSec = com.example.util.PinAttemptGuard.remainingLockoutSeconds(context)
+                        if (waitSec > 0) {
+                            docPinError = if (activeLanguage == AppLanguage.ES) {
+                                "Demasiados intentos. Espera ${waitSec}s."
+                            } else {
+                                "Too many attempts. Wait ${waitSec}s."
+                            }
+                        } else if (BiometricHelper.verifyPin(entered, profile?.pinSalt, profile?.pinHash)) {
+                            com.example.util.PinAttemptGuard.reset(context)
+                            viewModel.rehashBackupPinIfNeeded(entered, profile)
                             showDocPinDialog = false
                             pendingPinTargetDocId = null
                             if (!targetDocId.isNullOrBlank()) {
                                 viewModel.openDocumentViewer(targetDocId, pendingUnlockMode)
                             }
                         } else {
-                            docPinError = strings.pinIncorrect
+                            val lockedSec = com.example.util.PinAttemptGuard.recordFailure(context)
+                            docPinError = if (lockedSec > 0) {
+                                if (activeLanguage == AppLanguage.ES) {
+                                    "Demasiados intentos. Espera ${lockedSec}s."
+                                } else {
+                                    "Too many attempts. Wait ${lockedSec}s."
+                                }
+                            } else {
+                                strings.pinIncorrect
+                            }
                         }
                     }
                 )

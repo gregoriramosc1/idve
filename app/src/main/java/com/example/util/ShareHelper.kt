@@ -1,14 +1,18 @@
 package com.example.util
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 import android.widget.Toast
 import com.example.data.model.DigitalDocument
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentMethodType
+import com.example.data.model.sanitizeHttpsUrl
 import java.util.Locale
 
 enum class ShareTarget(val packageNames: List<String>) {
@@ -76,13 +80,24 @@ object ShareHelper {
             } else if (doc.expiryDate.isNotBlank()) {
                 appendLine("Vencimiento: ${doc.expiryDate}")
             }
-            if (doc.verificationUrl.isNotBlank()) appendLine("Verificar: ${doc.verificationUrl}")
+            val safeUrl = sanitizeHttpsUrl(doc.verificationUrl)
+            if (safeUrl.isNotBlank()) appendLine("Verificar: $safeUrl")
         }.trim()
     }
 
     fun copyToClipboard(context: Context, label: String, text: String, feedback: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+        val clip = ClipData.newPlainText(label, text).apply {
+            description.extras = PersistableBundle().apply {
+                val sensitiveKey = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ClipDescription.EXTRA_IS_SENSITIVE
+                } else {
+                    "android.content.extra.IS_SENSITIVE"
+                }
+                putBoolean(sensitiveKey, true)
+            }
+        }
+        clipboard?.setPrimaryClip(clip)
         Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
     }
 
@@ -210,10 +225,18 @@ object ShareHelper {
     fun openAttachment(context: Context, uriString: String, mimeType: String?, errorMsg: String) {
         try {
             val uri = Uri.parse(uriString)
+            // Never expose raw file:// URIs to external apps
+            if (!uri.scheme.equals("content", ignoreCase = true) ||
+                uri.authority != "${context.packageName}.fileprovider"
+            ) {
+                Toast.makeText(context, errorMsg, Toast.LENGTH_SHORT).show()
+                return
+            }
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mimeType ?: "*/*")
+                setDataAndType(uri, mimeType ?: "application/octet-stream")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            AppLockGuard.suppressNextRelock()
             context.startActivity(intent)
         } catch (_: Exception) {
             Toast.makeText(context, errorMsg, Toast.LENGTH_SHORT).show()

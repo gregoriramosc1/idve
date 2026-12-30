@@ -112,6 +112,8 @@ fun ShipmentQrScannerDialog(
     var cameraUnavailable by remember { mutableStateOf(false) }
     var deliveredResult by remember { mutableStateOf(false) }
     var activeCameraController by remember { mutableStateOf<LifecycleCameraController?>(null) }
+    var pendingConsentUri by remember { mutableStateOf<Uri?>(null) }
+    var showAiConsentDialog by remember { mutableStateOf(false) }
 
     fun deliverParsedResult(parsed: ParsedParcelQr) {
         if (deliveredResult) return
@@ -126,22 +128,63 @@ fun ShipmentQrScannerDialog(
         deliverParsedResult(ParcelQrParser.parse(raw))
     }
 
-    fun analyzeImageUri(uri: Uri) {
+    fun executeImageAnalysis(uri: Uri) {
         inlineError = null
         isAnalyzingImage = true
         scope.launch {
-            val result = ShipmentLabelAnalyzer.analyzeFromUri(context, uri)
-            isAnalyzingImage = false
-            result.onSuccess { parsed ->
-                deliverParsedResult(parsed)
-            }.onFailure { err ->
-                inlineError = when (err) {
-                    is NoSuchElementException -> s.labelScanNotFound
-                    else -> err.localizedMessage?.takeIf { it.isNotBlank() && it != "IMAGE_DECODE_FAILED" }
-                        ?: s.labelScanNotFound
+            try {
+                val result = ShipmentLabelAnalyzer.analyzeFromUri(context, uri)
+                isAnalyzingImage = false
+                result.onSuccess { parsed ->
+                    deliverParsedResult(parsed)
+                }.onFailure { err ->
+                    inlineError = when (err) {
+                        is NoSuchElementException -> s.labelScanNotFound
+                        else -> err.localizedMessage?.takeIf { it.isNotBlank() && it != "IMAGE_DECODE_FAILED" }
+                            ?: s.labelScanNotFound
+                    }
                 }
+            } finally {
+                com.example.util.VaultCrypto.deleteTempScanUri(context, uri)
             }
         }
+    }
+
+    fun analyzeImageUri(uri: Uri) {
+        if (com.example.data.legal.AiPrivacyConsentStore.hasConsented(
+                context,
+                com.example.data.legal.AiConsentPurpose.SHIPMENT_LABEL_SCAN
+            )
+        ) {
+            executeImageAnalysis(uri)
+        } else {
+            isAnalyzingImage = false
+            pendingConsentUri = uri
+            showAiConsentDialog = true
+        }
+    }
+
+    if (showAiConsentDialog) {
+        val targetUri = pendingConsentUri
+        val isSpanish = LocalAppStrings.current.cancel == "Cancelar"
+        com.example.data.legal.AiPhotoConsentDialog(
+            purpose = com.example.data.legal.AiConsentPurpose.SHIPMENT_LABEL_SCAN,
+            isSpanish = isSpanish,
+            onAccept = {
+                com.example.data.legal.AiPrivacyConsentStore.recordConsent(
+                    context,
+                    com.example.data.legal.AiConsentPurpose.SHIPMENT_LABEL_SCAN
+                )
+                showAiConsentDialog = false
+                pendingConsentUri = null
+                if (targetUri != null) executeImageAnalysis(targetUri)
+            },
+            onDecline = {
+                showAiConsentDialog = false
+                pendingConsentUri = null
+                com.example.util.VaultCrypto.deleteTempScanUri(context, targetUri)
+            }
+        )
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(

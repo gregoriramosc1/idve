@@ -162,10 +162,10 @@ fun ShipmentsScreen(
         }
     }
 
-    val activeCount = allShipments.count { it.parsedStatus.isActive }
-    val transitCount = allShipments.count { it.parsedStatus == ParcelStatus.EN_TRANSITO }
-    val agencyCount = allShipments.count { it.parsedStatus == ParcelStatus.EN_AGENCIA }
-    val deliveredCount = allShipments.count { it.parsedStatus == ParcelStatus.ENTREGADO }
+    val activeCount = remember(allShipments) { allShipments.count { it.parsedStatus.isActive } }
+    val transitCount = remember(allShipments) { allShipments.count { it.parsedStatus == ParcelStatus.EN_TRANSITO } }
+    val agencyCount = remember(allShipments) { allShipments.count { it.parsedStatus == ParcelStatus.EN_AGENCIA } }
+    val deliveredCount = remember(allShipments) { allShipments.count { it.parsedStatus == ParcelStatus.ENTREGADO } }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -435,7 +435,11 @@ fun ShipmentsScreen(
                                 )
                             }
                         } else {
-                            items(filteredShipments, key = { it.id }) { shipment ->
+                            items(
+                                items = filteredShipments,
+                                key = { it.id },
+                                contentType = { "shipment_card" }
+                            ) { shipment ->
                                 ShipmentCard(
                                     shipment = shipment,
                                     onCopyTracking = {

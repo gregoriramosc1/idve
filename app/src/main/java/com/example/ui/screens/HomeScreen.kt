@@ -37,6 +37,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -48,11 +50,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +64,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.kyc.KycEligibility
+import com.example.data.kyc.KycRecord
+import com.example.data.kyc.KycStatus
+import com.example.data.kyc.evaluateKycEligibility
 import com.example.data.model.DigitalDocument
 import com.example.data.model.ParcelShipment
 import com.example.data.model.PaymentMethod
@@ -79,6 +87,8 @@ import com.example.ui.theme.WarningAmber
 import com.example.util.Formatters
 import com.example.util.ShareHelper
 import com.example.viewmodel.DataUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun HomeScreen(
@@ -99,6 +109,8 @@ fun HomeScreen(
     onSeeAllShipments: () -> Unit = {},
     onAddShipment: () -> Unit = {},
     onQuickPresetClick: (amount: String, concept: String) -> Unit,
+    kycRecord: KycRecord = KycRecord(),
+    onOpenKyc: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -106,8 +118,10 @@ fun HomeScreen(
 
     val documents = (documentsState as? DataUiState.Success)?.data.orEmpty()
     val methods = (paymentMethodsState as? DataUiState.Success)?.data.orEmpty()
-    val activeShipments = ((shipmentsState as? DataUiState.Success)?.data.orEmpty())
-        .filter { it.parsedStatus.isActive }
+    val activeShipments = remember(shipmentsState) {
+        ((shipmentsState as? DataUiState.Success)?.data.orEmpty())
+            .filter { it.parsedStatus.isActive }
+    }
 
     val firstName = remember(displayName) {
         displayName.trim().substringBefore(" ").ifBlank { "Usuario" }
@@ -200,11 +214,12 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.linearGradient(
+                            .drawWithCache {
+                                val heroBrush = Brush.linearGradient(
                                     colors = listOf(IdgitalNavy, IdgitalNavySoft, Color(0xFF13264A))
                                 )
-                            )
+                                onDrawBehind { drawRect(brush = heroBrush) }
+                            }
                             .padding(20.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -344,6 +359,116 @@ fun HomeScreen(
                 }
             }
 
+            // KYC Identity Verification Status Card
+            item {
+                val eligibility by produceState(
+                    initialValue = KycEligibility(),
+                    key1 = documents
+                ) {
+                    value = withContext(Dispatchers.IO) { evaluateKycEligibility(documents) }
+                }
+                val kycStrings = strings.kyc
+                val isVerified = kycRecord.isVerified
+                val isReady = !isVerified && eligibility.canStartFaceCheck
+                val accent = when {
+                    isVerified -> VerifiedEmerald
+                    isReady -> IdgitalNavy
+                    kycRecord.status == KycStatus.REJECTED -> WarningAmber
+                    else -> IdgitalNavy
+                }
+                val badgeText = when {
+                    isVerified -> kycStrings.badgeVerified
+                    isReady -> kycStrings.badgeReady
+                    kycRecord.status == KycStatus.REJECTED -> kycStrings.badgeRejected
+                    else -> "${eligibility.completedPrerequisites}/2"
+                }
+                val subtitleText = when {
+                    isVerified -> kycStrings.homeCardSubtitleVerified
+                    isReady -> kycStrings.homeCardSubtitleReady
+                    else -> kycStrings.homeCardSubtitlePending.format(eligibility.completedPrerequisites)
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isVerified) VerifiedEmerald.copy(alpha = 0.45f)
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenKyc)
+                        .testTag("home_kyc_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(accent.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isVerified) Icons.Rounded.VerifiedUser else Icons.Rounded.Shield,
+                                contentDescription = kycStrings.title,
+                                tint = accent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = kycStrings.homeCardTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = accent.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = if (isVerified) kycStrings.homeCardCtaView else kycStrings.homeCardCtaStart,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
             // Digital IDs Section
             item {
                 SectionHeaderRow(
@@ -387,7 +512,11 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                items(documents.take(6), key = { it.id }) { doc ->
+                                items(
+                                    items = documents.take(6),
+                                    key = { it.id },
+                                    contentType = { "doc_card" }
+                                ) { doc ->
                                     DocumentCredentialCard(
                                         document = doc,
                                         onClick = { onSelectDocument(doc) },
@@ -409,13 +538,15 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Spacer(Modifier.height(10.dp))
-                val presets = listOf(
-                    Triple(strings.presetFine, "15", "$15"),
-                    Triple(strings.presetLicense, "10", "$10"),
-                    Triple(strings.presetSeniat, "5", "$5"),
-                    Triple(strings.presetStamp, "2", "$2"),
-                    Triple(strings.presetGuild, "20", "$20"),
-                )
+                val presets = remember(strings) {
+                    listOf(
+                        Triple(strings.presetFine, "15", "$15"),
+                        Triple(strings.presetLicense, "10", "$10"),
+                        Triple(strings.presetSeniat, "5", "$5"),
+                        Triple(strings.presetStamp, "2", "$2"),
+                        Triple(strings.presetGuild, "20", "$20"),
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

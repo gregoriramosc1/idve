@@ -157,7 +157,7 @@ class IdgitalRepository(
             issueDate = doc.issueDate.trim().take(30),
             expiryDate = doc.expiryDate.trim().take(30),
             lastUpdatedDate = doc.lastUpdatedDate.trim().take(30),
-            verificationUrl = doc.verificationUrl.trim().take(500),
+            verificationUrl = sanitizeHttpsUrl(doc.verificationUrl).take(500),
             qrPayload = doc.qrPayload.trim().take(800),
             notes = doc.notes.trim().take(500),
             attachmentUri = doc.attachmentUri?.takeIf { it.isNotBlank() }?.take(500),

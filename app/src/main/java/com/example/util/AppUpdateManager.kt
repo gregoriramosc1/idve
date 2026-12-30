@@ -77,28 +77,46 @@ object AppUpdateManager {
 
     fun saveActiveSession(context: Context, session: PersistedSession) {
         if (session.uid.isBlank()) return
-        prefs(context).edit()
-            .putString(KEY_SESSION_UID, session.uid)
-            .putString(KEY_SESSION_EMAIL, session.email)
-            .putString(KEY_SESSION_NAME, session.displayName)
-            .putString(KEY_SESSION_PHOTO, session.photoUrl)
-            .putBoolean(KEY_SESSION_IS_GOOGLE, session.isGoogleUser)
-            .putBoolean(KEY_SESSION_HAS_PASSWORD, session.hasPasswordProvider)
-            .apply()
+        val editor = prefs(context).edit()
+        runCatching {
+            editor
+                .putString(KEY_SESSION_UID, VaultCrypto.encryptString(session.uid))
+                .putString(KEY_SESSION_EMAIL, VaultCrypto.encryptString(session.email))
+                .putString(KEY_SESSION_NAME, VaultCrypto.encryptString(session.displayName))
+                .putString(KEY_SESSION_PHOTO, session.photoUrl?.let { VaultCrypto.encryptString(it) })
+                .putBoolean(KEY_SESSION_IS_GOOGLE, session.isGoogleUser)
+                .putBoolean(KEY_SESSION_HAS_PASSWORD, session.hasPasswordProvider)
+                .apply()
+        }
     }
 
     fun loadActiveSession(context: Context): PersistedSession? {
         val p = prefs(context)
-        val uid = p.getString(KEY_SESSION_UID, null).orEmpty()
+        val rawUid = p.getString(KEY_SESSION_UID, null) ?: return null
+        val uid = VaultCrypto.decryptString(rawUid).orEmpty()
         if (uid.isBlank()) return null
-        return PersistedSession(
+
+        val rawEmail = p.getString(KEY_SESSION_EMAIL, "")
+        val rawName = p.getString(KEY_SESSION_NAME, "")
+        val rawPhoto = p.getString(KEY_SESSION_PHOTO, null)
+
+        val session = PersistedSession(
             uid = uid,
-            email = p.getString(KEY_SESSION_EMAIL, "").orEmpty(),
-            displayName = p.getString(KEY_SESSION_NAME, "").orEmpty(),
-            photoUrl = p.getString(KEY_SESSION_PHOTO, null)?.takeIf { it.isNotBlank() },
+            email = VaultCrypto.decryptString(rawEmail).orEmpty(),
+            displayName = VaultCrypto.decryptString(rawName).orEmpty(),
+            photoUrl = rawPhoto?.let { VaultCrypto.decryptString(it) }?.takeIf { it.isNotBlank() },
             isGoogleUser = p.getBoolean(KEY_SESSION_IS_GOOGLE, true),
             hasPasswordProvider = p.getBoolean(KEY_SESSION_HAS_PASSWORD, false)
         )
+
+        // Seamless one-time migration of legacy plaintext session values
+        if (!VaultCrypto.isEncryptedString(rawUid) ||
+            (rawEmail != null && !VaultCrypto.isEncryptedString(rawEmail)) ||
+            (rawName != null && !VaultCrypto.isEncryptedString(rawName))
+        ) {
+            saveActiveSession(context, session)
+        }
+        return session
     }
 
     fun clearActiveSession(context: Context) {
