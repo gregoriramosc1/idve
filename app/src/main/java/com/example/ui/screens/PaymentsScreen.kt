@@ -85,6 +85,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -315,14 +316,20 @@ fun PaymentsScreen(
                                     FilterChip(
                                         selected = selectedCurrency == cur,
                                         onClick = { selectedCurrency = cur },
-                                        label = { Text("${cur.name} (${cur.symbol})") },
+                                        label = {
+                                            Text(
+                                                text = "${cur.name} (${cur.symbol})",
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = IdgitalNavy,
                                             selectedLabelColor = Color.White
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(48.dp)
+                                            .heightIn(min = 48.dp)
                                     )
                                 }
                             }
@@ -348,8 +355,8 @@ fun PaymentsScreen(
                                             conceptInput = label
                                         },
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.height(48.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                                     ) {
                                         Text("$label ($$value)", maxLines = 1)
                                     }
@@ -399,15 +406,37 @@ fun PaymentsScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
                                     )
-                                    Text(
-                                        text = "${strings.ratePerUnit}: ${Formatters.formatRate(appliedRate)} · ${
-                                            if (bcvRates.isManualOverride) strings.manualRateBadge
-                                            else if (bcvRates.isLive) strings.liveRateBadge
-                                            else "Ref."
-                                        }",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.78f)
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        val rateBadge = when {
+                                            bcvRates.isManualOverride -> strings.manualRateBadge
+                                            bcvRates.isLive -> "${strings.liveRateBadge} · ${bcvRates.lastUpdatedLabel}"
+                                            else -> "${strings.bcvReferenceBadge} (${bcvRates.lastUpdatedLabel})"
+                                        }
+                                        Text(
+                                            text = "${strings.ratePerUnit}: ${Formatters.formatRate(appliedRate)} · $rateBadge",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.82f),
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (!bcvRates.isLive && !bcvRates.isManualOverride) {
+                                            TextButton(
+                                                onClick = onSyncBcv,
+                                                enabled = !isSyncingBcv,
+                                                modifier = Modifier.testTag("retry_bcv_button"),
+                                            ) {
+                                                Text(
+                                                    text = if (isSyncingBcv) strings.syncing else strings.bcvRetryLabel,
+                                                    color = VerifiedEmerald,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -445,7 +474,7 @@ fun PaymentsScreen(
                                     enabled = parsedAmount > 0.0,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(50.dp)
+                                        .heightIn(min = 48.dp)
                                         .testTag("pay_one_tap_button"),
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -465,7 +494,7 @@ fun PaymentsScreen(
                                             ShareHelper.copyToClipboard(context, "SMS Pago Móvil", sms, strings.copied)
                                         },
                                         modifier = Modifier
-                                            .height(50.dp)
+                                            .heightIn(min = 48.dp)
                                             .testTag("copy_sms_button"),
                                         shape = RoundedCornerShape(14.dp)
                                     ) {

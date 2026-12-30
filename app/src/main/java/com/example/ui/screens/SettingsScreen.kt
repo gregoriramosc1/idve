@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockReset
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.PrivacyTip
@@ -93,6 +98,7 @@ import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.IdgitalNavy
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.VerifiedEmerald
+import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WhatsAppGreen
 import com.example.util.Formatters
 import com.example.util.ShareHelper
@@ -140,6 +146,24 @@ fun SettingsScreen(
 
     val acceptedDateLabel = remember(userId, activeLang) {
         LegalConsentStore.formattedAcceptedDate(context, userId, activeLang)
+    }
+
+    var announcementsEnabled by remember {
+        mutableStateOf(com.example.util.PushNotificationManager.isAnnouncementsEnabled(context))
+    }
+    var promotionsEnabled by remember {
+        mutableStateOf(com.example.util.PushNotificationManager.isPromotionsEnabled(context))
+    }
+    var hasNotifPermission by remember {
+        mutableStateOf(com.example.util.ShipmentReminderManager.hasNotificationPermission(context))
+    }
+    val pushPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted || com.example.util.ShipmentReminderManager.hasNotificationPermission(context)
+        if (hasNotifPermission) {
+            com.example.util.PushNotificationManager.syncTopicSubscriptions(context)
+        }
     }
 
     // In-app reader for Legal Policies
@@ -612,6 +636,69 @@ fun SettingsScreen(
                             Text(strings.resetRates)
                         }
                     }
+                }
+            }
+
+            // Push Notifications & Promotions Section
+            item {
+                SettingsSectionCard(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = strings.sectionNotifications
+                ) {
+                    if (!hasNotifPermission) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.pushPermissionDisabled,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarningAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            TextButton(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        com.example.util.PushNotificationManager.markPermissionPrompted(context)
+                                        pushPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        hasNotifPermission = com.example.util.ShipmentReminderManager.hasNotificationPermission(context)
+                                    }
+                                },
+                                modifier = Modifier.testTag("enable_push_permission_button")
+                            ) {
+                                Text(strings.pushPermissionEnable)
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    SettingsToggleRow(
+                        title = strings.pushAnnouncementsLabel,
+                        subtitle = strings.pushAnnouncementsDesc,
+                        checked = announcementsEnabled,
+                        onCheckedChange = { enabled ->
+                            announcementsEnabled = enabled
+                            com.example.util.PushNotificationManager.setAnnouncementsEnabled(context, enabled)
+                            if (enabled && !hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                pushPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        title = strings.pushPromotionsLabel,
+                        subtitle = strings.pushPromotionsDesc,
+                        checked = promotionsEnabled,
+                        onCheckedChange = { enabled ->
+                            promotionsEnabled = enabled
+                            com.example.util.PushNotificationManager.setPromotionsEnabled(context, enabled)
+                            if (enabled && !hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                pushPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                    )
                 }
             }
 

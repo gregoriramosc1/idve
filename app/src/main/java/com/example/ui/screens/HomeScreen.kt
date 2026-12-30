@@ -276,7 +276,7 @@ fun HomeScreen(
                                             text = when {
                                                 bcvRates.isManualOverride -> strings.manualRateBadge
                                                 bcvRates.isLive -> strings.liveRateBadge
-                                                else -> "BCV"
+                                                else -> strings.bcvReferenceBadge
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color.White,
@@ -359,112 +359,109 @@ fun HomeScreen(
                 }
             }
 
-            // KYC Identity Verification Status Card
-            item {
-                val eligibility by produceState(
-                    initialValue = KycEligibility(),
-                    key1 = documents
-                ) {
-                    value = withContext(Dispatchers.IO) { evaluateKycEligibility(documents) }
-                }
-                val kycStrings = strings.kyc
-                val isVerified = kycRecord.isVerified
-                val isReady = !isVerified && eligibility.canStartFaceCheck
-                val accent = when {
-                    isVerified -> VerifiedEmerald
-                    isReady -> IdgitalNavy
-                    kycRecord.status == KycStatus.REJECTED -> WarningAmber
-                    else -> IdgitalNavy
-                }
-                val badgeText = when {
-                    isVerified -> kycStrings.badgeVerified
-                    isReady -> kycStrings.badgeReady
-                    kycRecord.status == KycStatus.REJECTED -> kycStrings.badgeRejected
-                    else -> "${eligibility.completedPrerequisites}/2"
-                }
-                val subtitleText = when {
-                    isVerified -> kycStrings.homeCardSubtitleVerified
-                    isReady -> kycStrings.homeCardSubtitleReady
-                    else -> kycStrings.homeCardSubtitlePending.format(eligibility.completedPrerequisites)
-                }
+            // KYC Identity Verification Status Card (hidden on Home once verified; still accessible in Settings)
+            if (!kycRecord.isVerified) {
+                item {
+                    val eligibility by produceState(
+                        initialValue = KycEligibility(),
+                        key1 = documents
+                    ) {
+                        value = withContext(Dispatchers.IO) { evaluateKycEligibility(documents) }
+                    }
+                    val kycStrings = strings.kyc
+                    val isReady = eligibility.canStartFaceCheck
+                    val accent = when {
+                        isReady -> IdgitalNavy
+                        kycRecord.status == KycStatus.REJECTED -> WarningAmber
+                        else -> IdgitalNavy
+                    }
+                    val badgeText = when {
+                        isReady -> kycStrings.badgeReady
+                        kycRecord.status == KycStatus.REJECTED -> kycStrings.badgeRejected
+                        else -> "${eligibility.completedPrerequisites}/2"
+                    }
+                    val subtitleText = when {
+                        isReady -> kycStrings.homeCardSubtitleReady
+                        else -> kycStrings.homeCardSubtitlePending.format(eligibility.completedPrerequisites)
+                    }
 
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isVerified) VerifiedEmerald.copy(alpha = 0.45f)
-                        else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    tonalElevation = 1.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable(onClick = onOpenKyc)
-                        .testTag("home_kyc_card")
-                ) {
-                    Row(
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        tonalElevation = 1.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(onClick = onOpenKyc)
+                            .testTag("home_kyc_card")
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(accent.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = if (isVerified) Icons.Rounded.VerifiedUser else Icons.Rounded.Shield,
-                                contentDescription = kycStrings.title,
-                                tint = accent,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accent.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = kycStrings.homeCardTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = kycStrings.title,
+                                    tint = accent,
+                                    modifier = Modifier.size(22.dp)
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = accent.copy(alpha = 0.14f)
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = badgeText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = accent,
+                                        text = kycStrings.homeCardTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = accent.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accent,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            Text(
-                                text = subtitleText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = kycStrings.homeCardCtaStart,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = if (isVerified) kycStrings.homeCardCtaView else kycStrings.homeCardCtaStart,
-                            tint = accent,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
                 }
             }

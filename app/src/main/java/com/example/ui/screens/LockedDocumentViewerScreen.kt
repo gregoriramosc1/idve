@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,7 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
 import com.example.data.firebase.findActivity
+import com.example.data.kyc.KycRecord
 import com.example.data.model.DigitalDocument
 import com.example.data.model.UserProfile
 import com.example.ui.components.DocumentCredentialCard
@@ -69,12 +72,16 @@ import com.example.ui.components.gradientColors
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.VerifiedEmerald
 import com.example.util.BiometricHelper
 import com.example.util.PinAttemptGuard
 import com.example.util.SecureWindowGuard
 import com.example.util.ShareHelper
 import com.example.util.ShareTarget
 import com.example.viewmodel.ViewerMode
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Displays either Private unlocked view or Exclusive Authority Lock Mode.
@@ -93,7 +100,8 @@ fun LockedDocumentViewerScreen(
     onToggleLock: (Boolean) -> Unit,
     onSaveEdit: (DigitalDocument) -> Unit,
     onDelete: () -> Unit,
-    onRehashPin: ((String) -> Unit)? = null
+    onRehashPin: ((String) -> Unit)? = null,
+    kycRecord: KycRecord = KycRecord()
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -283,6 +291,71 @@ fun LockedDocumentViewerScreen(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Prominent KYC Verified seal in Authority Mode
+                if (isAuthorityLocked && kycRecord.isVerified) {
+                    val isSpanish = strings.cancel == "Cancelar"
+                    val formattedDate = remember(kycRecord.verifiedAt, isSpanish) {
+                        if (kycRecord.verifiedAt > 0L) {
+                            val locale = if (isSpanish) Locale("es", "VE") else Locale.ENGLISH
+                            SimpleDateFormat("dd MMM yyyy", locale).format(Date(kycRecord.verifiedAt))
+                        } else {
+                            ""
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = VerifiedEmerald.copy(alpha = 0.12f),
+                        border = BorderStroke(1.5.dp, VerifiedEmerald.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("authority_kyc_verified_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(VerifiedEmerald),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    contentDescription = if (isSpanish) "KYC verificado" else "KYC verified",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (isSpanish) "KYC verificado" else "KYC verified",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VerifiedEmerald
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(strings.kyc.verifiedSubtitle)
+                                        if (formattedDate.isNotBlank()) {
+                                            append(" · $formattedDate")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Full unmasked credential card inside viewer!
                 DocumentCredentialCard(
                     document = document.copy(locked = false),

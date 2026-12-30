@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.ui.IdgitalApp
 import com.example.util.AppUpdateManager
+import com.example.util.PushNotificationManager
 import com.example.util.ShipmentReminderManager
 import com.example.util.VaultCrypto
 import com.example.util.configureAppCheck
@@ -23,8 +24,10 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         ShipmentReminderManager.ensureChannel(this)
         AppUpdateManager.ensureChannel(this)
+        PushNotificationManager.ensureChannels(this)
+        PushNotificationManager.syncTopicSubscriptions(this)
         AppUpdateManager.checkAndNotifyAppUpdate(this)
-        pendingDestinationExtra = intent?.getStringExtra(ShipmentReminderManager.EXTRA_OPEN_DESTINATION)
+        pendingDestinationExtra = extractDestination(intent)
         enableEdgeToEdge()
         setContent {
             IdgitalApp(
@@ -37,6 +40,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingDestinationExtra = intent.getStringExtra(ShipmentReminderManager.EXTRA_OPEN_DESTINATION)
+        pendingDestinationExtra = extractDestination(intent)
+    }
+
+    private fun extractDestination(intent: Intent?): String? {
+        if (intent == null) return null
+        val raw = intent.getStringExtra(ShipmentReminderManager.EXTRA_OPEN_DESTINATION)
+            ?: intent.getStringExtra("destination")
+            ?: intent.getStringExtra("screen")
+        return PushNotificationManager.sanitizeDestination(raw)
     }
 }

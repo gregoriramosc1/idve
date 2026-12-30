@@ -264,7 +264,7 @@ class KycFaceVerifierService {
 
             val isPdf = AttachmentStorageHelper.detectIsPdf(context, uri, null, mimeType)
             if (isPdf) {
-                renderPdfFirstPage(context, uri, maxEdgePx)
+                renderPdfFirstPage(context, uri, maxOf(maxEdgePx, 1400))
             } else {
                 DocumentScannerService.decodeScaledBitmap(context, uri, maxEdgePx)
             }

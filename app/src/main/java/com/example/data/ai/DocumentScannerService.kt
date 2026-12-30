@@ -13,6 +13,10 @@ import com.example.data.model.ParcelCarrier
 import com.example.data.model.PaymentMethodType
 import com.example.data.model.VenezuelanBanks
 import com.example.data.model.sanitizeHttpsUrl
+import com.example.util.AttachmentStorageHelper
+import com.example.util.VaultCrypto
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -808,8 +812,29 @@ class DocumentScannerService {
         ): Bitmap? =
             withContext(Dispatchers.IO) {
                 try {
+                    val localFile = AttachmentStorageHelper.resolveLocalFile(uri)
+                    val encryptedBytes: ByteArray? = if (
+                        localFile != null &&
+                        localFile.exists() &&
+                        localFile.length() > 0L &&
+                        (AttachmentStorageHelper.isInsideAttachmentsDir(context, localFile) ||
+                            VaultCrypto.isEncryptedFile(localFile))
+                    ) {
+                        VaultCrypto.readDecryptedBytes(localFile)
+                    } else {
+                        null
+                    }
+
+                    val openStream: () -> InputStream? = {
+                        if (encryptedBytes != null) {
+                            ByteArrayInputStream(encryptedBytes)
+                        } else {
+                            AttachmentStorageHelper.openSourceStream(context, uri)
+                        }
+                    }
+
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    context.contentResolver.openInputStream(uri)?.use {
+                    openStream()?.use {
                         BitmapFactory.decodeStream(it, null, bounds)
                     }
                     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
@@ -821,12 +846,12 @@ class DocumentScannerService {
                     }
 
                     val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                    val raw = context.contentResolver.openInputStream(uri)?.use {
+                    val raw = openStream()?.use {
                         BitmapFactory.decodeStream(it, null, decodeOpts)
                     } ?: return@withContext null
 
                     val rotation = try {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                        openStream()?.use { stream ->
                             val exif = ExifInterface(stream)
                             when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
                                 ExifInterface.ORIENTATION_ROTATE_90 -> 90f
@@ -855,7 +880,7 @@ class DocumentScannerService {
                         transformed
                     }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to decode bitmap from URI", e)
+                    Log.e(TAG, "Failed to decode bitmap from URI: ${e.javaClass.simpleName}")
                     null
                 }
             }

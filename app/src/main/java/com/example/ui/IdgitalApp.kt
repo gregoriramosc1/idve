@@ -1,6 +1,10 @@
 package com.example.ui
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -48,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -56,6 +61,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.local.IdgitalRepository
+import com.example.data.network.BcvRateCache
 import com.example.data.firebase.signOutUser
 import com.example.data.model.AppLanguage
 import com.example.data.model.DigitalDocument
@@ -93,6 +99,7 @@ import com.example.data.firebase.findActivity
 import com.example.util.AppLockGuard
 import com.example.util.AppUpdateManager
 import com.example.util.PersistedSession
+import com.example.util.PushNotificationManager
 import com.example.util.ShipmentReminderManager
 import com.google.firebase.auth.FirebaseUser
 
@@ -210,7 +217,8 @@ private fun AuthenticatedIdgitalShell(
                     currentUserId = userId,
                     userDisplayName = displayName,
                     userEmail = email,
-                    initialLocked = initialLocked
+                    initialLocked = initialLocked,
+                    bcvRateCache = BcvRateCache(app),
                 )
             }
         }
@@ -288,12 +296,54 @@ private fun AuthenticatedIdgitalShell(
         ShipmentReminderManager.syncReminders(context, shipments)
     }
 
-    // Open Shipments tab immediately when tapped from a parcel status reminder notification (no vault lock required)
-    LaunchedEffect(pendingDestinationExtra) {
-        if (pendingDestinationExtra == ShipmentReminderManager.DESTINATION_SHIPMENTS) {
+    // Automatically refresh stale/offline BCV rates when opening Home or Payments
+    LaunchedEffect(activeDestination) {
+        if (activeDestination == AppDestination.HOME || activeDestination == AppDestination.PAYMENTS) {
+            viewModel.syncBcvRatesIfStale()
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            PushNotificationManager.syncTopicSubscriptions(context)
+        }
+    }
+
+    // Request POST_NOTIFICATIONS once after unlock on Android 13+ so Firebase push messages can arrive
+    LaunchedEffect(isWalletUnlocked) {
+        if (isWalletUnlocked &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !ShipmentReminderManager.hasNotificationPermission(context) &&
+            !PushNotificationManager.hasPromptedPermission(context)
+        ) {
+            PushNotificationManager.markPermissionPrompted(context)
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // Route taps from reminder notifications or Firebase Console push messages (keep lock for sensitive tabs)
+    LaunchedEffect(pendingDestinationExtra, isWalletUnlocked) {
+        val rawDest = pendingDestinationExtra ?: return@LaunchedEffect
+        val targetDest = runCatching { AppDestination.valueOf(rawDest) }.getOrNull()
+        if (targetDest == null) {
+            onConsumeDestinationExtra()
+            return@LaunchedEffect
+        }
+        if (targetDest == AppDestination.SHIPMENTS) {
             pendingPostUnlockDestination = null
             bypassLockForShipments = true
             viewModel.navigate(AppDestination.SHIPMENTS)
+            onConsumeDestinationExtra()
+        } else if (isWalletUnlocked) {
+            pendingPostUnlockDestination = null
+            bypassLockForShipments = false
+            viewModel.navigate(targetDest)
+            onConsumeDestinationExtra()
+        } else {
+            pendingPostUnlockDestination = targetDest
+            bypassLockForShipments = false
             onConsumeDestinationExtra()
         }
     }
@@ -319,6 +369,7 @@ private fun AuthenticatedIdgitalShell(
                             bypassLockForShipments = activeDestination == AppDestination.SHIPMENTS
                             viewModel.lockWallet()
                         }
+                        viewModel.syncBcvRatesIfStale(ignoreFailureBackoff = true)
                     }
                 }
                 else -> Unit
@@ -464,7 +515,8 @@ private fun AuthenticatedIdgitalShell(
                             viewerDoc.attachmentUri
                         )
                     },
-                    onRehashPin = { pin -> viewModel.rehashBackupPinIfNeeded(pin, profile) }
+                    onRehashPin = { pin -> viewModel.rehashBackupPinIfNeeded(pin, profile) },
+                    kycRecord = kycRecord
                 )
                 return@CompositionLocalProvider
             }
@@ -482,6 +534,9 @@ private fun AuthenticatedIdgitalShell(
                         showKycScreen = false
                         openDocEditorSignal = openEditor
                         viewModel.navigate(AppDestination.DOCUMENTS)
+                    },
+                    onUpdateDocument = { updated ->
+                        viewModel.saveDocument(updated, strings.kyc.cedulaPhotoUpdated)
                     },
                     onBack = { showKycScreen = false },
                     screenshotProtectionEnabled = profile?.screenshotProtectionEnabled ?: true
@@ -529,7 +584,14 @@ private fun AuthenticatedIdgitalShell(
                                                 contentDescription = label
                                             )
                                         },
-                                        label = { Text(label, maxLines = 1) },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
                                         modifier = Modifier.testTag("nav_${dest.name.lowercase()}")
                                     )
                                 }
@@ -564,7 +626,14 @@ private fun AuthenticatedIdgitalShell(
                                                 contentDescription = label
                                             )
                                         },
-                                        label = { Text(label, maxLines = 1) },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
                                         modifier = Modifier.testTag("rail_${dest.name.lowercase()}")
                                     )
                                 }
@@ -588,7 +657,13 @@ private fun AuthenticatedIdgitalShell(
                                         shipmentsState = shipmentsState,
                                         bcvRates = effectiveRates,
                                         isSyncingBcv = isSyncingBcv,
-                                        onSyncBcv = { viewModel.syncBcvRates() },
+                                        onSyncBcv = {
+                                            viewModel.syncBcvRates(
+                                                manual = true,
+                                                successMsgPrefix = strings.bcvRateUpdatedPrefix,
+                                                errorMsg = strings.bcvRateSyncFailed,
+                                            )
+                                        },
                                         onLockWallet = {
                                             showKycScreen = false
                                             bypassLockForShipments = false
@@ -645,7 +720,13 @@ private fun AuthenticatedIdgitalShell(
                                         openEditorSignal = openPaymentEditorSignal,
                                         onConsumePendingPreset = { viewModel.consumePendingPreset() },
                                         onConsumeEditorSignal = { openPaymentEditorSignal = false },
-                                        onSyncBcv = { viewModel.syncBcvRates() },
+                                        onSyncBcv = {
+                                            viewModel.syncBcvRates(
+                                                manual = true,
+                                                successMsgPrefix = strings.bcvRateUpdatedPrefix,
+                                                errorMsg = strings.bcvRateSyncFailed,
+                                            )
+                                        },
                                         onSaveMethod = { method, done ->
                                             viewModel.savePaymentMethod(method, strings.savedSuccessfully) { ok ->
                                                 if (ok) done()

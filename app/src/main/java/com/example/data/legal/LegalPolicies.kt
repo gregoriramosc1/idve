@@ -67,7 +67,7 @@ object LegalPolicies {
                 ),
                 LegalSection(
                     heading = "5. Pagos y tasa de referencia BCV",
-                    body = "iDve NO se conecta con bancos, NO consulta saldos, NO custodia dinero y NO realiza débitos ni transferencias. Los botones de Pago Móvil solo copian texto o preparan un borrador SMS en tu teléfono. La calculadora muestra una tasa referencial USD/EUR obtenida de una fuente pública de terceros (ve.dolarapi.com) o ingresada manualmente por ti."
+                    body = "iDve NO se conecta con bancos, NO consulta saldos, NO custodia dinero y NO realiza débitos ni transferencias. Los botones de Pago Móvil solo copian texto o preparan un borrador SMS en tu teléfono. La calculadora muestra una tasa referencial USD/EUR obtenida de fuentes públicas de terceros (ve.dolarapi.com, rates.dolarvzla.com o dolarbeta.com) o ingresada manualmente por ti."
                 ),
                 LegalSection(
                     heading = "6. Actualizaciones y vigencia",
@@ -102,7 +102,7 @@ object LegalPolicies {
                 ),
                 LegalSection(
                     heading = "5. Conexiones externas y compartición",
-                    body = "iDve no tiene conexión directa con bancos, SAIME, SENIAT, INTT, IVSS ni con el portal oficial del BCV. Solo realizamos peticiones HTTPS para autenticar tu sesión (Firebase Auth), consultar tasas referenciales públicas (ve.dolarapi.com) y procesar las fotos que tú autorizas enviar a Google Gemini. Solo compartes documentos o datos bancarios cuando tú pulsas explícitamente el botón Compartir."
+                    body = "iDve no tiene conexión directa con bancos, SAIME, SENIAT, INTT, IVSS ni con el portal oficial del BCV. Solo realizamos peticiones HTTPS para autenticar tu sesión (Firebase Auth), recibir avisos y promociones opcionales (Firebase Messaging / FCM, controlables en Ajustes), consultar tasas referenciales públicas (ve.dolarapi.com, rates.dolarvzla.com o dolarbeta.com) y procesar las fotos que tú autorizas enviar a Google Gemini. Solo compartes documentos o datos bancarios cuando tú pulsas explícitamente el botón Compartir."
                 ),
                 LegalSection(
                     heading = "6. Retención y eliminación",
@@ -174,7 +174,7 @@ object LegalPolicies {
                 ),
                 LegalSection(
                     heading = "5. Payments & BCV reference rate",
-                    body = "iDve does NOT connect to banks, check balances, hold funds, or execute transfers. Pago Móvil actions only copy text or prepare an SMS draft on your phone. The calculator uses a public third-party reference feed (ve.dolarapi.com) or a manual rate entered by you."
+                    body = "iDve does NOT connect to banks, check balances, hold funds, or execute transfers. Pago Móvil actions only copy text or prepare an SMS draft on your phone. The calculator uses public third-party reference feeds (ve.dolarapi.com, rates.dolarvzla.com, or dolarbeta.com) or a manual rate entered by you."
                 ),
                 LegalSection(
                     heading = "6. Updates",
@@ -209,7 +209,7 @@ object LegalPolicies {
                 ),
                 LegalSection(
                     heading = "5. External connections and sharing",
-                    body = "iDve does NOT connect to banks, SAIME, SENIAT, INTT, IVSS, or the official BCV portal. Network requests over HTTPS are limited to authentication (Firebase Auth), public reference exchange rates (ve.dolarapi.com), and image scans you explicitly consent to send to Google Gemini. Records are shared externally only when you tap Share."
+                    body = "iDve does NOT connect to banks, SAIME, SENIAT, INTT, IVSS, or the official BCV portal. Network requests over HTTPS are limited to authentication (Firebase Auth), optional announcements and promotions (Firebase Messaging / FCM, controllable in Settings), public reference exchange rates (ve.dolarapi.com, rates.dolarvzla.com, or dolarbeta.com), and image scans you explicitly consent to send to Google Gemini. Records are shared externally only when you tap Share."
                 ),
                 LegalSection(
                     heading = "6. Retention and deletion",

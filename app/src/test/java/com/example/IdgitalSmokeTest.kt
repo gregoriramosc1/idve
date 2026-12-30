@@ -41,6 +41,7 @@ import com.example.util.AttachmentStorageHelper
 import com.example.util.DocumentImageProcessor
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -1722,7 +1723,8 @@ class IdgitalSmokeTest {
         }
         composeRule.onNodeWithTag("kyc_verified_card").assertIsDisplayed()
         composeRule.onNodeWithText("Coincidencia visual confirmada").assertIsDisplayed()
-        composeRule.onNodeWithText("Coincidencia: 96%").assertIsDisplayed()
+        composeRule.onNodeWithText("El usuario completó el KYC de iDve.").assertIsDisplayed()
+        composeRule.onNodeWithText("Coincidencia: 96%").assertDoesNotExist()
         composeRule.onNodeWithText("Luis Herrera").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("V-18000111").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("V-18000111-2").performScrollTo().assertIsDisplayed()
@@ -1864,6 +1866,8 @@ class IdgitalSmokeTest {
         assertTrue(esText.contains("AES-256-GCM"))
         assertTrue(esText.contains("PBKDF2-HMAC-SHA256"))
         assertTrue(esText.contains("ve.dolarapi.com"))
+        assertTrue(esText.contains("rates.dolarvzla.com"))
+        assertTrue(esText.contains("dolarbeta.com"))
 
         com.example.data.legal.AiPrivacyConsentStore.revokeAll(context)
         assertFalse(com.example.data.legal.AiPrivacyConsentStore.hasConsented(context, com.example.data.legal.AiConsentPurpose.DOCUMENT_SCAN))
@@ -1871,6 +1875,137 @@ class IdgitalSmokeTest {
         assertTrue(com.example.data.legal.AiPrivacyConsentStore.hasConsented(context, com.example.data.legal.AiConsentPurpose.DOCUMENT_SCAN))
         com.example.data.legal.AiPrivacyConsentStore.revokeAll(context)
         assertFalse(com.example.data.legal.AiPrivacyConsentStore.hasConsented(context, com.example.data.legal.AiConsentPurpose.DOCUMENT_SCAN))
+    }
+
+    @Test
+    fun bcvRateServiceParsers_parseAllSourcesAndRejectInvalidValues() {
+        val dolarApiUsd = """{"moneda":"USD","fuente":"oficial","compra":null,"venta":null,"promedio":950.6469,"fechaActualizacion":"2026-12-30T00:00:00-04:00"}"""
+        val dolarApiEur = """{"moneda":"EUR","fuente":"oficial","compra":null,"venta":null,"promedio":1014.4258,"fechaActualizacion":"2026-12-30T00:00:00-04:00"}"""
+        val fromDolarApi = com.example.data.network.BcvRateService.parseDolarApi(dolarApiUsd, dolarApiEur)
+        assertNotNull(fromDolarApi)
+        assertEquals(950.6469, fromDolarApi!!.usdToVes, 0.0001)
+        assertEquals(1014.4258, fromDolarApi.eurToVes, 0.0001)
+        assertEquals("2026-12-30", fromDolarApi.lastUpdatedLabel)
+        assertTrue(fromDolarApi.isLive)
+
+        val fromDolarApiFallbackEur = com.example.data.network.BcvRateService.parseDolarApi(dolarApiUsd, null)
+        assertNotNull(fromDolarApiFallbackEur)
+        assertEquals(950.6469 * 1.07, fromDolarApiFallbackEur!!.eurToVes, 0.01)
+
+        assertNull(com.example.data.network.BcvRateService.parseDolarApi("""{"promedio":0}""", null))
+        assertNull(com.example.data.network.BcvRateService.parseDolarApi("""{"promedio":null}""", null))
+
+        val dolarVzla = """{"current":{"date":"2026-12-30","usd":950.6469,"eur":1014.4258}}"""
+        val fromDolarVzla = com.example.data.network.BcvRateService.parseDolarVzla(dolarVzla)
+        assertNotNull(fromDolarVzla)
+        assertEquals(950.6469, fromDolarVzla!!.usdToVes, 0.0001)
+        assertEquals(1014.4258, fromDolarVzla.eurToVes, 0.0001)
+        assertEquals("2026-12-30", fromDolarVzla.lastUpdatedLabel)
+        assertNull(com.example.data.network.BcvRateService.parseDolarVzla("""{}"""))
+
+        val dolarBeta = """{"updated_at":"2026-12-30T11:30:42-04:00","usd":{"bcv":{"price":950.6469,"fecha_valor":"2026-12-30"}},"eur":{"bcv":{"price":1014.4258}}}"""
+        val fromDolarBeta = com.example.data.network.BcvRateService.parseDolarBeta(dolarBeta)
+        assertNotNull(fromDolarBeta)
+        assertEquals(950.6469, fromDolarBeta!!.usdToVes, 0.0001)
+        assertEquals(1014.4258, fromDolarBeta.eurToVes, 0.0001)
+        assertEquals("2026-12-30", fromDolarBeta.lastUpdatedLabel)
+        assertNull(com.example.data.network.BcvRateService.parseDolarBeta("""{"usd":{"bcv":{"price":-5}}}"""))
+    }
+
+    @Test
+    fun bcvRateCache_persistsLastKnownRateAndIgnoresInvalidValues() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cache = com.example.data.network.BcvRateCache(context)
+        val live = com.example.data.network.BcvRates(
+            usdToVes = 950.65,
+            eurToVes = 1014.43,
+            lastUpdatedLabel = "2026-12-30",
+            isLive = true,
+        )
+        cache.save(live, savedAtMillis = 12345L)
+        val restored = cache.load()
+        assertNotNull(restored)
+        assertEquals(950.65, restored!!.rates.usdToVes, 0.001)
+        assertEquals(1014.43, restored.rates.eurToVes, 0.001)
+        assertEquals("2026-12-30", restored.rates.lastUpdatedLabel)
+        assertFalse(restored.rates.isLive)
+        assertEquals(12345L, restored.savedAtMillis)
+
+        // Invalid values must not overwrite a valid cached rate
+        cache.save(live.copy(usdToVes = 0.0))
+        cache.save(live.copy(usdToVes = Double.NaN))
+        assertEquals(950.65, cache.load()!!.rates.usdToVes, 0.001)
+    }
+
+    @Test
+    fun pushNotificationManager_sanitizesPayloadsAndRespectsTopicPreferences() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        val esText = com.example.data.legal.LegalPolicies.all(AppLanguage.ES)
+            .flatMap { it.sections }.joinToString(" ") { it.heading + " " + it.body }
+        assertTrue(esText.contains("Firebase Messaging"))
+
+        assertEquals("Hola iDve", com.example.util.PushNotificationManager.sanitizeText("  Hola\u0000 iDve  ", 80))
+        assertEquals(80, com.example.util.PushNotificationManager.sanitizeText("a".repeat(120), 80).length)
+        assertEquals("PAYMENTS", com.example.util.PushNotificationManager.sanitizeDestination(" payments "))
+        assertNull(com.example.util.PushNotificationManager.sanitizeDestination("UNKNOWN_SCREEN"))
+        assertNull(com.example.util.PushNotificationManager.sanitizeDestination("javascript:alert(1)"))
+
+        assertTrue(com.example.util.PushNotificationManager.isPromoType("promo"))
+        assertTrue(com.example.util.PushNotificationManager.isPromoType("Promocion"))
+        assertFalse(com.example.util.PushNotificationManager.isPromoType("aviso"))
+
+        com.example.util.PushNotificationManager.setAnnouncementsEnabled(context, true)
+        com.example.util.PushNotificationManager.setPromotionsEnabled(context, false)
+        assertTrue(com.example.util.PushNotificationManager.shouldDisplayMessage(context, "aviso"))
+        assertFalse(com.example.util.PushNotificationManager.shouldDisplayMessage(context, "promo"))
+
+        com.example.util.PushNotificationManager.setAnnouncementsEnabled(context, false)
+        com.example.util.PushNotificationManager.setPromotionsEnabled(context, true)
+        assertFalse(com.example.util.PushNotificationManager.shouldDisplayMessage(context, null))
+        assertTrue(com.example.util.PushNotificationManager.shouldDisplayMessage(context, "promo"))
+
+        // Restore defaults
+        com.example.util.PushNotificationManager.setAnnouncementsEnabled(context, true)
+        com.example.util.PushNotificationManager.setPromotionsEnabled(context, true)
+    }
+
+    @Test
+    fun kycLoadDocumentBitmap_decodesEncryptedVaultedAttachment() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceBitmap = android.graphics.Bitmap.createBitmap(120, 80, android.graphics.Bitmap.Config.ARGB_8888)
+        sourceBitmap.eraseColor(android.graphics.Color.BLUE)
+        val tempFile = File(context.cacheDir, "kyc_cedula_source.png")
+        tempFile.outputStream().use { out ->
+            sourceBitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
+        try {
+            val persisted = com.example.util.AttachmentStorageHelper.persistAttachmentLocally(
+                context = context,
+                sourceUri = android.net.Uri.fromFile(tempFile),
+                displayName = "cedula_test.png",
+                mimeType = "image/png"
+            )
+            assertNotNull(persisted)
+            val savedFile = com.example.util.AttachmentStorageHelper.resolveLocalFile(android.net.Uri.parse(persisted!!.uri))
+            assertNotNull(savedFile)
+            assertTrue(com.example.util.VaultCrypto.isEncryptedFile(savedFile!!))
+
+            val decoded = com.example.data.ai.KycFaceVerifierService.loadDocumentBitmap(
+                context = context,
+                attachmentUri = persisted.uri,
+                mimeType = persisted.mimeType
+            )
+            assertNotNull("Expected KYC to decrypt and decode vaulted Cédula image", decoded)
+            assertEquals(120, decoded!!.width)
+            assertEquals(80, decoded.height)
+
+            savedFile.delete()
+            decoded.recycle()
+        } finally {
+            tempFile.delete()
+            sourceBitmap.recycle()
+        }
     }
 
     @Test

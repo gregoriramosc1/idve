@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -104,6 +106,7 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.VerifiedEmerald
 import com.example.ui.theme.WarningAmber
 import com.example.util.AppLockGuard
+import com.example.util.AttachmentStorageHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -126,6 +129,7 @@ fun KycVerificationScreen(
     isSpanish: Boolean,
     onKycUpdated: (KycRecord) -> Unit,
     onNavigateToDocuments: (openEditor: Boolean) -> Unit,
+    onUpdateDocument: (DigitalDocument) -> Unit = {},
     onBack: () -> Unit,
     screenshotProtectionEnabled: Boolean = true,
 ) {
@@ -173,10 +177,14 @@ fun KycVerificationScreen(
     var selfieBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     var isVerifying by remember { mutableStateOf(false) }
+    var isUpdatingCedula by remember { mutableStateOf(false) }
     var inlineError by remember { mutableStateOf<String?>(null) }
     var lastFailureReason by remember { mutableStateOf(currentRecord.summary) }
     var lastConfidence by remember { mutableStateOf(currentRecord.confidenceScore) }
     var showAiConsentDialog by remember { mutableStateOf(false) }
+    var showCedulaSourceDialog by remember { mutableStateOf(false) }
+    var pendingCedulaCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraAction by remember { mutableStateOf("selfie") }
 
     // Load Cédula portrait preview when a readable attachment exists.
     LaunchedEffect(eligibility.cedulaDoc?.id, eligibility.cedulaDoc?.attachmentUri, eligibility.cedulaHasReadablePhoto) {
@@ -194,11 +202,88 @@ fun KycVerificationScreen(
         }
     }
 
-    // Always clean up temporary selfie capture file when leaving this screen.
+    // Always clean up temporary capture files when leaving this screen.
     DisposableEffect(Unit) {
         onDispose {
             KycFaceVerifierService.deleteTemporaryCapture(context, pendingCaptureUri)
             KycFaceVerifierService.deleteTemporaryCapture(context, selfieUri)
+            KycFaceVerifierService.deleteTemporaryCapture(context, pendingCedulaCaptureUri)
+        }
+    }
+
+    fun persistAndReplaceCedulaPhoto(sourceUri: Uri, cleanupTemp: Boolean) {
+        val currentCedula = eligibility.cedulaDoc ?: run {
+            if (cleanupTemp) KycFaceVerifierService.deleteTemporaryCapture(context, sourceUri)
+            return
+        }
+        scope.launch {
+            isUpdatingCedula = true
+            inlineError = null
+            val mimeType = runCatching { context.contentResolver.getType(sourceUri) }.getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: "image/jpeg"
+            val persisted = withContext(Dispatchers.IO) {
+                AttachmentStorageHelper.persistAttachmentLocally(
+                    context = context,
+                    sourceUri = sourceUri,
+                    displayName = "cedula_${currentCedula.id}.jpg",
+                    mimeType = mimeType
+                )
+            }
+            if (cleanupTemp) {
+                KycFaceVerifierService.deleteTemporaryCapture(context, sourceUri)
+            }
+            if (persisted == null) {
+                isUpdatingCedula = false
+                inlineError = kycStrings.cedulaLoadError
+                return@launch
+            }
+
+            // Safely remove old vaulted file if replaced by a different local path
+            val oldUriRaw = currentCedula.attachmentUri
+            if (!oldUriRaw.isNullOrBlank() && oldUriRaw != persisted.uri) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val oldFile = AttachmentStorageHelper.resolveLocalFile(Uri.parse(oldUriRaw))
+                        if (oldFile != null && oldFile.exists() && AttachmentStorageHelper.isInsideAttachmentsDir(context, oldFile)) {
+                            oldFile.delete()
+                        }
+                    }
+                }
+            }
+
+            val updatedDoc = currentCedula.copy(
+                attachmentUri = persisted.uri,
+                attachmentName = persisted.displayName,
+                attachmentMimeType = persisted.mimeType,
+                updatedAt = System.currentTimeMillis()
+            )
+            onUpdateDocument(updatedDoc)
+            cedulaBitmap = KycFaceVerifierService.loadDocumentBitmap(
+                context = context,
+                attachmentUri = persisted.uri,
+                mimeType = persisted.mimeType
+            )
+            isUpdatingCedula = false
+        }
+    }
+
+    val takeCedulaPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCedulaCaptureUri
+        pendingCedulaCaptureUri = null
+        if (success && uri != null) {
+            persistAndReplaceCedulaPhoto(uri, cleanupTemp = true)
+        } else {
+            KycFaceVerifierService.deleteTemporaryCapture(context, uri)
+        }
+    }
+
+    val pickCedulaGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            persistAndReplaceCedulaPhoto(uri, cleanupTemp = false)
         }
     }
 
@@ -235,23 +320,50 @@ fun KycVerificationScreen(
         takeSelfieLauncher.launch(uri)
     }
 
+    fun launchCameraForCedula() {
+        inlineError = null
+        val uri = DocumentScannerService.createCameraCaptureUri(context)
+        pendingCedulaCaptureUri = uri
+        AppLockGuard.suppressNextRelock()
+        takeCedulaPhotoLauncher.launch(uri)
+    }
+
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            launchCameraForSelfie()
+            if (pendingCameraAction == "cedula") {
+                launchCameraForCedula()
+            } else {
+                launchCameraForSelfie()
+            }
         } else {
             inlineError = kycStrings.cameraPermissionDenied
         }
     }
 
     fun requestSelfieCapture() {
+        pendingCameraAction = "selfie"
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (hasPermission) {
             launchCameraForSelfie()
+        } else {
+            AppLockGuard.suppressNextRelock()
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun requestCedulaCameraCapture() {
+        pendingCameraAction = "cedula"
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPermission) {
+            launchCameraForCedula()
         } else {
             AppLockGuard.suppressNextRelock()
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
@@ -361,6 +473,48 @@ fun KycVerificationScreen(
         )
     }
 
+    if (showCedulaSourceDialog) {
+        AlertDialog(
+            onDismissRequest = { showCedulaSourceDialog = false },
+            title = { Text(kycStrings.updateCedulaPhotoButton) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            showCedulaSourceDialog = false
+                            requestCedulaCameraCapture()
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("kyc_cedula_camera_option")
+                    ) {
+                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(kycStrings.takeCedulaPhotoButton)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showCedulaSourceDialog = false
+                            AppLockGuard.suppressNextRelock()
+                            pickCedulaGalleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("kyc_cedula_gallery_option")
+                    ) {
+                        Icon(Icons.Rounded.Badge, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(kycStrings.chooseCedulaFromGallery)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showCedulaSourceDialog = false }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
+
     BackHandler(enabled = true) {
         if (isVerifying) return@BackHandler
         when (phase) {
@@ -434,7 +588,13 @@ fun KycVerificationScreen(
                         when (activePhase) {
                             KycPhase.REQUIREMENTS -> RequirementsPhaseContent(
                                 eligibility = eligibility,
-                                onAddOrFixCedula = { onNavigateToDocuments(!eligibility.hasCedula) },
+                                onAddOrFixCedula = {
+                                    if (eligibility.hasCedula) {
+                                        showCedulaSourceDialog = true
+                                    } else {
+                                        onNavigateToDocuments(true)
+                                    }
+                                },
                                 onAddRif = { onNavigateToDocuments(!eligibility.hasRif) },
                                 onProceedToFaceCheck = {
                                     inlineError = null
@@ -444,10 +604,13 @@ fun KycVerificationScreen(
 
                             KycPhase.FACE_CHECK -> FaceCheckPhaseContent(
                                 cedulaBitmap = cedulaBitmap,
-                                isLoadingCedula = isLoadingCedula,
+                                isLoadingCedula = isLoadingCedula || isUpdatingCedula,
                                 selfieBitmap = selfieBitmap,
                                 isVerifying = isVerifying,
-                                errorMessage = inlineError,
+                                errorMessage = inlineError ?: if (!isLoadingCedula && !isUpdatingCedula && cedulaBitmap == null) {
+                                    kycStrings.cedulaLoadError
+                                } else null,
+                                onUpdateCedulaPhoto = { showCedulaSourceDialog = true },
                                 onTakeSelfie = { requestSelfieCapture() },
                                 onVerify = { runVerification() },
                                 onBackToRequirements = {
@@ -862,6 +1025,7 @@ private fun FaceCheckPhaseContent(
     selfieBitmap: Bitmap?,
     isVerifying: Boolean,
     errorMessage: String?,
+    onUpdateCedulaPhoto: () -> Unit,
     onTakeSelfie: () -> Unit,
     onVerify: () -> Unit,
     onBackToRequirements: () -> Unit,
@@ -930,6 +1094,18 @@ private fun FaceCheckPhaseContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    TextButton(
+                        onClick = onUpdateCedulaPhoto,
+                        enabled = !isVerifying && !isLoadingCedula,
+                        modifier = Modifier.testTag("kyc_update_cedula_photo_button")
+                    ) {
+                        Text(
+                            text = kycStrings.updateCedulaPhotoButton,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -1196,24 +1372,11 @@ private fun VerifiedPhaseContent(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = record.summary.ifBlank { kycStrings.verifiedSubtitle },
+                    text = kycStrings.verifiedSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.9f),
                     textAlign = TextAlign.Center
                 )
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.2f)
-                ) {
-                    Text(
-                        text = "${kycStrings.confidenceLabel}: ${record.confidenceScore}%",
-                        fontFamily = JetBrainsMono,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
             }
         }
 
@@ -1343,21 +1506,6 @@ private fun RejectedPhaseContent(
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
-                if (confidenceScore > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = AlertCrimson.copy(alpha = 0.12f)
-                    ) {
-                        Text(
-                            text = "${kycStrings.confidenceLabel}: $confidenceScore%",
-                            fontFamily = JetBrainsMono,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AlertCrimson,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                }
             }
         }
 

@@ -12,9 +12,11 @@ import com.example.data.model.ParcelShipment
 import com.example.data.model.ParcelStatus
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserProfile
+import com.example.data.network.BcvRateCache
 import com.example.data.network.BcvRateService
 import com.example.data.network.BcvRates
 import com.example.util.BiometricHelper
+import com.example.util.Formatters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +50,8 @@ class IdgitalViewModel(
     private val userDisplayName: String,
     private val userEmail: String,
     private val initialLocked: Boolean = true,
-    private val bcvService: BcvRateService = BcvRateService()
+    private val bcvService: BcvRateService = BcvRateService(),
+    private val bcvRateCache: BcvRateCache? = null,
 ) : ViewModel() {
 
     val profileState: StateFlow<UserProfile?> = repository.observeProfile(currentUserId)
@@ -94,13 +97,26 @@ class IdgitalViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DataUiState.Loading)
 
+    private val cachedRateSnapshot = bcvRateCache?.load()
+
     private val _bcvRates = MutableStateFlow(
-        BcvRates(usdToVes = 64.50, eurToVes = 69.80, lastUpdatedLabel = "Referencia", isLive = false)
+        cachedRateSnapshot?.rates ?: BcvRates(
+            usdToVes = FALLBACK_USD_RATE,
+            eurToVes = FALLBACK_EUR_RATE,
+            lastUpdatedLabel = "Referencia",
+            isLive = false,
+        )
     )
     val bcvRates: StateFlow<BcvRates> = _bcvRates.asStateFlow()
 
     private val _isSyncingBcv = MutableStateFlow(false)
     val isSyncingBcv: StateFlow<Boolean> = _isSyncingBcv.asStateFlow()
+
+    private val _bcvSyncError = MutableStateFlow(false)
+    val bcvSyncError: StateFlow<Boolean> = _bcvSyncError.asStateFlow()
+
+    private var lastSuccessfulBcvSyncMillis: Long = 0L
+    private var lastFailedBcvSyncMillis: Long = 0L
 
     private val _isWalletUnlocked = MutableStateFlow(!initialLocked)
     val isWalletUnlocked: StateFlow<Boolean> = _isWalletUnlocked.asStateFlow()
@@ -167,16 +183,49 @@ class IdgitalViewModel(
         } else base
     }
 
-    fun syncBcvRates() {
+    fun syncBcvRates(
+        manual: Boolean = false,
+        successMsgPrefix: String? = null,
+        errorMsg: String? = null,
+    ) {
         if (_isSyncingBcv.value) return
         viewModelScope.launch {
             _isSyncingBcv.value = true
             val result = bcvService.fetchLiveRates()
             result.onSuccess { live ->
+                val now = System.currentTimeMillis()
                 _bcvRates.value = live
+                _bcvSyncError.value = false
+                lastSuccessfulBcvSyncMillis = now
+                lastFailedBcvSyncMillis = 0L
+                bcvRateCache?.save(live, now)
+                if (manual && !successMsgPrefix.isNullOrBlank()) {
+                    _events.emit("$successMsgPrefix ${Formatters.formatRate(live.usdToVes)}")
+                }
+            }.onFailure {
+                _bcvSyncError.value = true
+                lastFailedBcvSyncMillis = System.currentTimeMillis()
+                if (manual && !errorMsg.isNullOrBlank()) {
+                    _events.emit(errorMsg)
+                }
             }
             _isSyncingBcv.value = false
         }
+    }
+
+    fun syncBcvRatesIfStale(ignoreFailureBackoff: Boolean = false) {
+        if (profileState.value?.autoSyncBcv == false) return
+        if (_isSyncingBcv.value) return
+        val now = System.currentTimeMillis()
+        val isFresh = _bcvRates.value.isLive &&
+            (now - lastSuccessfulBcvSyncMillis) < BCV_STALE_INTERVAL_MS
+        if (isFresh) return
+        if (!ignoreFailureBackoff && lastFailedBcvSyncMillis > 0L &&
+            (now - lastFailedBcvSyncMillis) < BCV_RETRY_BACKOFF_MS
+        ) {
+            return
+        }
+        syncBcvRates(manual = false)
     }
 
     fun navigate(destination: AppDestination) {
@@ -461,5 +510,9 @@ class IdgitalViewModel(
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5000L
+        const val BCV_STALE_INTERVAL_MS = 15 * 60 * 1000L
+        const val BCV_RETRY_BACKOFF_MS = 20 * 1000L
+        const val FALLBACK_USD_RATE = 950.65
+        const val FALLBACK_EUR_RATE = 1014.43
     }
 }
