@@ -47,13 +47,13 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
             if (resId != 0) {
                 val siteKey = context.getString(resId)
-                if (siteKey.isNotBlank()) {
+                if (siteKey.isNotBlank() && siteKey != "recaptcha-site-key-pending-publish") {
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                         RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                     )
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
                 } else {
-                    Log.e(TAG, "recaptcha_site_key resource string is blank.")
+                    Log.e(TAG, "recaptcha_site_key resource string is blank or placeholder.")
                 }
             } else {
                 Log.e(TAG, "recaptcha_site_key string resource not found in package.")
@@ -62,4 +62,24 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
+}
+
+fun isAppCheckFailure(error: Throwable): Boolean {
+    val msg = generateSequence(error) { it.cause }
+        .mapNotNull { it.message }
+        .joinToString(" ")
+        .lowercase()
+    return "app check" in msg || "appcheck" in msg || "attestation" in msg
+}
+
+fun mapAiFailure(error: Throwable, isSpanish: Boolean = true): Throwable {
+    if (!isAppCheckFailure(error)) return error
+    val message = if (isSpanish) {
+        "No se pudo validar la verificación de seguridad (Firebase App Check token is invalid). " +
+            "Puedes completar los datos manualmente mientras actualizas la app o verificas tu instalación."
+    } else {
+        "Security verification failed (Firebase App Check token is invalid). " +
+            "You can fill in the details manually while updating the app or checking your installation."
+    }
+    return IllegalStateException(message, error)
 }

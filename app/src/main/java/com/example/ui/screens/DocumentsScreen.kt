@@ -850,9 +850,8 @@ fun DocumentEditorBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     if (resolveEntityLogo(category, issuer) != null) {
@@ -866,7 +865,7 @@ fun DocumentEditorBottomSheet(
                     Text(
                         text = if (initial?.id.isNullOrBlank()) strings.addDocument else strings.editDocument,
                         style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

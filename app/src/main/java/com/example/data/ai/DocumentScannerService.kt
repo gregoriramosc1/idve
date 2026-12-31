@@ -396,7 +396,7 @@ class DocumentScannerService {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Document scan failed", e)
-            Result.failure(e)
+            Result.failure(com.example.util.mapAiFailure(e, isSpanish = true))
         }
     }
 
@@ -455,7 +455,7 @@ class DocumentScannerService {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Payment scan failed", e)
-            Result.failure(e)
+            Result.failure(com.example.util.mapAiFailure(e, isSpanish = true))
         }
     }
 
@@ -527,7 +527,7 @@ class DocumentScannerService {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Shipment label scan failed", e)
-            Result.failure(e)
+            Result.failure(com.example.util.mapAiFailure(e, isSpanish = true))
         }
     }
 

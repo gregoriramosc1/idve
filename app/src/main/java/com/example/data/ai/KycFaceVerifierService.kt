@@ -212,7 +212,7 @@ class KycFaceVerifierService {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "KYC face match failed", e)
-            Result.failure(e)
+            Result.failure(com.example.util.mapAiFailure(e, isSpanish = isSpanish))
         }
     }
 

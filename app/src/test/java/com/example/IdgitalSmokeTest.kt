@@ -2070,4 +2070,21 @@ class IdgitalSmokeTest {
         composeRule.waitForIdle()
         assertEquals("Carlos Mendoza", submittedName)
     }
+
+    @Test
+    fun appCheckFailureMapper_detectsAndLocalizesPreservingDiagnostic() {
+        val appCheckErr = IllegalStateException("Firebase App Check token is invalid.")
+        assertTrue(com.example.util.isAppCheckFailure(appCheckErr))
+        val mappedEs = com.example.util.mapAiFailure(appCheckErr, isSpanish = true)
+        assertTrue(mappedEs.message!!.contains("Firebase App Check token is invalid"))
+        assertTrue(mappedEs.message!!.contains("manualmente"))
+        assertEquals(appCheckErr, mappedEs.cause)
+
+        val mappedEn = com.example.util.mapAiFailure(appCheckErr, isSpanish = false)
+        assertTrue(mappedEn.message!!.contains("Security verification failed"))
+
+        val otherErr = IllegalArgumentException("Network timeout")
+        assertFalse(com.example.util.isAppCheckFailure(otherErr))
+        assertTrue(com.example.util.mapAiFailure(otherErr, isSpanish = true) === otherErr)
+    }
 }
