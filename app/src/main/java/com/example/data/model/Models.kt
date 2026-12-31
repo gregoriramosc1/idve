@@ -165,6 +165,11 @@ data class DigitalDocument(
 ) {
     val parsedCategory: DocumentCategory get() = DocumentCategory.fromRaw(category)
     val parsedAccent: DocumentAccent get() = DocumentAccent.fromRaw(accentKey)
+    val isForeignCedula: Boolean
+        get() = parsedCategory == DocumentCategory.CEDULA &&
+            documentNumber.trim().uppercase().startsWith("E")
+    val countryOfOrigin: String
+        get() = if (isForeignCedula) extractForeignCountryFromNotes(notes) else ""
     val effectiveUpdateDate: String get() = lastUpdatedDate.ifBlank { expiryDate }
     val effectiveQrPayload: String
         get() = qrPayload.ifBlank {
@@ -258,6 +263,60 @@ fun sanitizeHttpsUrl(raw: String?): String {
         trimmed
     } else ""
 }
+
+private val FOREIGN_COUNTRY_REGEX = Regex(
+    "(?:pa[ií]s(?:\\s+de\\s+procedencia|\\s+de\\s+origen)?|nacionalidad|nationality|country(?:\\s+of\\s+origin)?)\\s*[:\\-]\\s*([^·\\n|;]+)",
+    setOf(RegexOption.IGNORE_CASE)
+)
+
+private val FOREIGN_COUNTRY_SEGMENT_REGEX = Regex(
+    "^(?:pa[ií]s(?:\\s+de\\s+procedencia|\\s+de\\s+origen)?|nacionalidad|nationality|country(?:\\s+of\\s+origin)?)\\s*[:\\-].*$",
+    setOf(RegexOption.IGNORE_CASE)
+)
+
+fun normalizeCountryOfOrigin(raw: String?): String {
+    val cleaned = raw.orEmpty()
+        .replace(Regex("[\\u0000-\\u001F\\u007F]"), " ")
+        .replace(Regex("^(?:nacionalidad|pa[ií]s(?:\\s+de\\s+procedencia|\\s+de\\s+origen)?|nationality|country)\\s*[:\\-]?\\s*", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .trimEnd('.', ',', ';')
+        .take(50)
+    if (cleaned.isBlank()) return ""
+    val lower = cleaned.lowercase()
+    if (lower in setOf("n/a", "na", "no definida", "no definido", "ninguna", "desconocido", "venezolana", "venezolano", "venezuela")) {
+        return ""
+    }
+    return lower.split(" ").joinToString(" ") { word ->
+        when (word) {
+            "de", "del", "la", "las", "los", "y", "of" -> word
+            "ee.uu.", "ee.uu", "usa", "uk" -> word.uppercase()
+            else -> word.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
+        }
+    }.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
+}
+
+fun extractForeignCountryFromNotes(notes: String?): String {
+    val text = notes.orEmpty()
+    if (text.isBlank()) return ""
+    val match = FOREIGN_COUNTRY_REGEX.find(text) ?: return ""
+    return normalizeCountryOfOrigin(match.groupValues[1])
+}
+
+fun upsertCountryOfOriginInNotes(notes: String, country: String): String {
+    val normalized = normalizeCountryOfOrigin(country)
+    val segments = notes.split(Regex("\\s*[·|\\n]\\s*"))
+        .map { it.trim() }
+        .filter { it.isNotBlank() && !FOREIGN_COUNTRY_SEGMENT_REGEX.matches(it) }
+        .toMutableList()
+    if (normalized.isNotBlank()) {
+        segments.add("Nacionalidad: $normalized")
+    }
+    return segments.joinToString(" · ")
+}
+
+fun resolveUserCountryOfOrigin(documents: List<DigitalDocument>): String =
+    documents.firstOrNull { it.isForeignCedula && it.countryOfOrigin.isNotBlank() }?.countryOfOrigin.orEmpty()
 
 @Keep
 @Entity(tableName = "parcel_shipments")

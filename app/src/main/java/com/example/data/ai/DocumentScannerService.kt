@@ -68,7 +68,8 @@ data class ScannedDocumentResult(
     val expiryDate: String,
     val lastUpdatedDate: String,
     val verificationUrl: String,
-    val notes: String
+    val notes: String,
+    val nationality: String = ""
 )
 
 data class ScannedPaymentResult(
@@ -121,9 +122,10 @@ class DocumentScannerService {
                 description = "Last updated or report emission date (FECHA DE ÚLTIMA ACTUALIZACIÓN / fecha de emisión o consulta) normalized as YYYY-MM-DD, mainly for RIF and IVSS."
             ),
             "verificationUrl" to Schema.string(description = "Verification URL or QR link if clearly visible, else empty"),
-            "notes" to Schema.string(description = "Organized extra details e.g. for Cédula: 'Nacimiento: YYYY-MM-DD · Estado civil: ...'; for RIF: fiscal address; for IVSS: semanas cotizadas, último patrono, estatus y nro. patronal; for FACTURA: total pagado (Bs./USD), RIF del comercio, nro. control/máquina fiscal, subtotal/IVA, método de pago y artículos principales.")
+            "notes" to Schema.string(description = "Organized extra details e.g. for Cédula: 'Nacimiento: YYYY-MM-DD · Estado civil: ... · Condición: TRANSEÚNTE/RESIDENTE' (if extranjero); for RIF: fiscal address; for IVSS: semanas cotizadas, último patrono, estatus y nro. patronal; for FACTURA: total pagado (Bs./USD), RIF del comercio, nro. control/máquina fiscal, subtotal/IVA, método de pago y artículos principales."),
+            "nationality" to Schema.string(description = "Country of origin / nationality printed on foreign Venezuelan Cédula de Identidad (yellow E- card, field 'NACIONALIDAD', e.g. 'España', 'Colombia', 'Portugal', 'Italia'). Empty string for Venezuelan V- IDs or when not visible.")
         ),
-        optionalProperties = listOf("verificationUrl", "notes", "lastUpdatedDate")
+        optionalProperties = listOf("verificationUrl", "notes", "lastUpdatedDate", "nationality")
     )
 
     private val paymentSchema = Schema.obj(
@@ -275,6 +277,7 @@ class DocumentScannerService {
                         "  * F. EXPEDICIÓN / EXP / EMISIÓN: va en issueDate (YYYY-MM-DD o YYYY-MM).\n" +
                         "  * F. VENCIMIENTO / VENC / VENCE: va en expiryDate (YYYY-MM-DD o YYYY-MM). Revisa especialmente la línea inferior, al lado o debajo de F. EXPEDICIÓN, cerca de la firma del Director o en formato mes/año (ej: 10/2034 o OCT 2034). NO omitas expiryDate si está impresa.\n" +
                         "- notes: Si son legibles, incluye 'Nacimiento: YYYY-MM-DD · Estado civil: ...'.\n" +
+                        "- CÉDULA DE EXTRANJERO (amarilla, prefijo 'E' o etiqueta 'EXTRANJERO'): lee con mucha atención el campo 'NACIONALIDAD' (ej: 'ESPAÑA', 'COLOMBIA', 'PORTUGAL', 'ITALIA') y colócalo en 'nationality' (país de procedencia limpio, ej: 'España'). Además incluye 'Condición: ...' (ej: TRANSEÚNTE / RESIDENTE) en notes.\n" +
                         "2) RIF (SENIAT):\n" +
                         "- category: RIF, title: 'Registro de Información Fiscal', issuer: 'SENIAT'.\n" +
                         "- documentNumber: Prefijo V-, E-, J-, G-, P- o C- seguido de los dígitos sin puntos ni espacios (conserva el guion del dígito verificador si aparece, ej: 'J-12345678-9').\n" +
@@ -376,17 +379,30 @@ class DocumentScannerService {
                 .ifBlank { json.optString("fechaVencimiento").trim() }
                 .ifBlank { json.optString("vencimiento").trim() }
                 .ifBlank { extractExpiryDateFromText(rawNotes) }
+            val normalizedNumber = normalizeDocumentNumber(json.optString("documentNumber"), category)
+            val isForeignId = category == DocumentCategory.CEDULA && normalizedNumber.uppercase().startsWith("E")
+            val normalizedNationality = if (isForeignId) {
+                com.example.data.model.normalizeCountryOfOrigin(
+                    json.optString("nationality").ifBlank {
+                        com.example.data.model.extractForeignCountryFromNotes(rawNotes)
+                    }
+                )
+            } else ""
+            val finalNotes = if (isForeignId && normalizedNationality.isNotBlank()) {
+                com.example.data.model.upsertCountryOfOriginInNotes(rawNotes, normalizedNationality)
+            } else rawNotes
             val result = ScannedDocumentResult(
                 category = category,
                 title = normalizedTitle,
-                documentNumber = normalizeDocumentNumber(json.optString("documentNumber"), category),
+                documentNumber = normalizedNumber,
                 holderName = normalizedHolder,
                 issuer = normalizedIssuer,
                 issueDate = normalizeIsoDate(json.optString("issueDate")),
                 expiryDate = if (category == DocumentCategory.RIF || category == DocumentCategory.IVSS) "" else normalizeIsoDate(rawExpiry),
                 lastUpdatedDate = normalizeIsoDate(json.optString("lastUpdatedDate")),
                 verificationUrl = json.optString("verificationUrl").trim(),
-                notes = rawNotes
+                notes = finalNotes,
+                nationality = normalizedNationality
             )
             Result.success(result)
         } catch (e: TimeoutCancellationException) {

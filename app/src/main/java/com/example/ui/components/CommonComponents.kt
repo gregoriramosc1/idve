@@ -410,15 +410,39 @@ fun DocumentCredentialCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = if (document.locked) maskDocumentNumber(document.documentNumber) else document.documentNumber,
-                        fontFamily = JetBrainsMono,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (document.locked) maskDocumentNumber(document.documentNumber) else document.documentNumber,
+                            fontFamily = JetBrainsMono,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.9f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (document.isForeignCedula && document.countryOfOrigin.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color(0xFFF5C518).copy(alpha = 0.25f),
+                                border = BorderStroke(1.dp, Color(0xFFF5C518).copy(alpha = 0.6f)),
+                                modifier = Modifier.testTag("document_origin_country_badge_${document.id}")
+                            ) {
+                                Text(
+                                    text = "${strings.foreignIdBadge} · ${document.countryOfOrigin}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Bottom: holder + QR indicator

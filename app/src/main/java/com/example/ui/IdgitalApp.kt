@@ -831,6 +831,9 @@ private fun AuthenticatedIdgitalShell(
                                                 }
                                             )
                                         },
+                                        countryOfOrigin = com.example.data.model.resolveUserCountryOfOrigin(
+                                            (documentsState as? DataUiState.Success)?.data.orEmpty()
+                                        ),
                                         kycRecord = kycRecord,
                                         onOpenKyc = { showKycScreen = true }
                                     )

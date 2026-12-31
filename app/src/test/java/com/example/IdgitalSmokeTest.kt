@@ -2087,4 +2087,210 @@ class IdgitalSmokeTest {
         assertFalse(com.example.util.isAppCheckFailure(otherErr))
         assertTrue(com.example.util.mapAiFailure(otherErr, isSpanish = true) === otherErr)
     }
+
+    @Test
+    fun shareHelper_formatsPagoMovilAsDigitsOnlyForBankPaste() {
+        val pagoMovil = com.example.data.model.PaymentMethod(
+            id = "pm_1",
+            alias = "Mercantil Personal",
+            methodType = com.example.data.model.PaymentMethodType.PAGO_MOVIL.name,
+            bankCode = "0105",
+            bankName = "Mercantil",
+            phoneNumber = "0414-123-4567",
+            taxId = "V-18.765.432",
+            holderName = "Ana Pérez"
+        )
+        assertEquals(
+            "0105\n18765432\n04141234567\n125.50",
+            com.example.util.ShareHelper.formatPaymentMethodText(pagoMovil, amountVes = 125.5)
+        )
+        assertEquals(
+            "0105\n18765432\n04141234567",
+            com.example.util.ShareHelper.formatPaymentMethodText(pagoMovil, amountVes = null)
+        )
+        assertEquals("18765432", com.example.util.ShareHelper.digitsOnly("V-18.765.432"))
+        assertEquals("401234567", com.example.util.ShareHelper.digitsOnly("J-40123456-7"))
+        assertEquals(
+            "PAGAR 0105 04141234567 V18765432 125,50",
+            com.example.util.ShareHelper.formatBankSmsCommand(pagoMovil.copy(taxId = "V-18765432"), 125.5)
+        )
+
+        val transfer = pagoMovil.copy(
+            methodType = com.example.data.model.PaymentMethodType.TRANSFERENCIA.name,
+            accountNumber = "0105-0011-22-0012345678"
+        )
+        val transferText = com.example.util.ShareHelper.formatPaymentMethodText(transfer, amountVes = 200.0)
+        assertTrue(transferText.contains("Transferencia"))
+        assertTrue(transferText.contains("01050011220012345678"))
+        assertTrue(transferText.contains("Ana Pérez"))
+        assertTrue(transferText.contains("200.00"))
+    }
+
+    @Test
+    fun foreignCedula_extractsNormalizesAndDisplaysCountryOfOrigin() {
+        val rawNotes = "Nacimiento: 1969-10-23 · Estado civil: SOLTERO · Condición: TRANSEÚNTE · Nacionalidad: ESPAÑA"
+        val doc = DigitalDocument(
+            id = "ced_ext_1",
+            title = "Cédula de Identidad",
+            category = DocumentCategory.CEDULA.name,
+            documentNumber = "E-84613298",
+            holderName = "Asier Guridi Zaloña",
+            issuer = "SAIME",
+            issueDate = "2023-04-10",
+            expiryDate = "2024-04",
+            notes = rawNotes,
+            locked = false
+        )
+        assertTrue(doc.isForeignCedula)
+        assertEquals("España", doc.countryOfOrigin)
+        assertEquals("España", com.example.data.model.resolveUserCountryOfOrigin(listOf(doc)))
+        assertEquals("", com.example.data.model.normalizeCountryOfOrigin("VENEZOLANA"))
+        assertEquals(
+            "Condición: TRANSEÚNTE · Nacionalidad: Colombia",
+            com.example.data.model.upsertCountryOfOriginInNotes("Condición: TRANSEÚNTE · Nacionalidad: ESPAÑA", "COLOMBIA")
+        )
+        val venezuelanDoc = doc.copy(id = "ced_v_1", documentNumber = "V-18765432")
+        assertFalse(venezuelanDoc.isForeignCedula)
+        assertEquals("", venezuelanDoc.countryOfOrigin)
+
+        val shared = com.example.util.ShareHelper.formatDocumentVerificationText(doc)
+        assertTrue(shared.contains("País de procedencia: España"))
+
+        composeRule.setContent {
+            IdgitalTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+                CompositionLocalProvider(LocalAppStrings provides AppLanguage.ES.strings()) {
+                    DocumentCredentialCard(document = doc, onClick = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("document_origin_country_badge_ced_ext_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Extranjero · España", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun documentCrop_centeredAspectAndClampMatchCedulaId1Proportions() {
+        val id1 = com.example.util.DocumentImageProcessor.CEDULA_ASPECT_RATIO
+
+        // Landscape photo (4:3)
+        val landscapeRect = com.example.util.DocumentImageProcessor.centeredAspectCrop(
+            sourceWidth = 1600,
+            sourceHeight = 1200,
+            targetAspect = id1,
+            fillFraction = 0.90f
+        )
+        val lPx = com.example.util.DocumentImageProcessor.cropRectToPixelBounds(landscapeRect, 1600, 1200)
+        val lRatio = lPx.width().toFloat() / lPx.height().toFloat()
+        assertTrue("Landscape crop ratio was $lRatio", kotlin.math.abs(lRatio - id1) < 0.03f)
+
+        // Portrait photo (9:16) still crops upright to horizontal ID-1 card dimensions
+        val portraitRect = com.example.util.DocumentImageProcessor.centeredAspectCrop(
+            sourceWidth = 1080,
+            sourceHeight = 1920,
+            targetAspect = id1,
+            fillFraction = 0.90f
+        )
+        val pPx = com.example.util.DocumentImageProcessor.cropRectToPixelBounds(portraitRect, 1080, 1920)
+        val pRatio = pPx.width().toFloat() / pPx.height().toFloat()
+        assertTrue("Portrait crop ratio was $pRatio", kotlin.math.abs(pRatio - id1) < 0.03f)
+
+        // Clamping out-of-range / inverted coordinates
+        val clamped = com.example.util.DocumentImageProcessor.clampNormalizedCrop(
+            com.example.util.NormalizedCropRect(0.95f, -0.2f, 0.96f, 1.4f),
+            minSize = 0.15f
+        )
+        assertTrue(clamped.left >= 0f && clamped.top >= 0f && clamped.right <= 1f && clamped.bottom <= 1f)
+        assertTrue(clamped.width >= 0.149f && clamped.height >= 0.149f)
+
+        // Moving preserves size and stays within [0, 1]
+        val moved = com.example.util.DocumentImageProcessor.moveCropRect(landscapeRect, 5f, -5f)
+        assertEquals(1f, moved.right, 0.001f)
+        assertEquals(0f, moved.top, 0.001f)
+        assertEquals(landscapeRect.width, moved.width, 0.001f)
+        assertEquals(landscapeRect.height, moved.height, 0.001f)
+
+        // Resizing locked to ID-1 ratio preserves card proportions
+        val resizedLocked = com.example.util.DocumentImageProcessor.resizeCropRect(
+            current = landscapeRect,
+            corner = com.example.util.CropCorner.BOTTOM_RIGHT,
+            newXNorm = 0.80f,
+            newYNorm = 0.95f,
+            sourceWidth = 1600,
+            sourceHeight = 1200,
+            lockedAspect = id1
+        )
+        val rPx = com.example.util.DocumentImageProcessor.cropRectToPixelBounds(resizedLocked, 1600, 1200)
+        val rRatio = rPx.width().toFloat() / rPx.height().toFloat()
+        assertTrue("Locked resize ratio was $rRatio", kotlin.math.abs(rRatio - id1) < 0.03f)
+
+        // Free-form resize moves corners independently
+        val resizedFree = com.example.util.DocumentImageProcessor.resizeCropRect(
+            current = com.example.util.NormalizedCropRect(0.2f, 0.2f, 0.8f, 0.8f),
+            corner = com.example.util.CropCorner.TOP_LEFT,
+            newXNorm = 0.1f,
+            newYNorm = 0.3f,
+            sourceWidth = 1600,
+            sourceHeight = 1200,
+            lockedAspect = null
+        )
+        assertEquals(0.1f, resizedFree.left, 0.001f)
+        assertEquals(0.3f, resizedFree.top, 0.001f)
+        assertEquals(0.8f, resizedFree.right, 0.001f)
+        assertEquals(0.8f, resizedFree.bottom, 0.001f)
+
+        // Fit existing arbitrary box to ID-1 ratio
+        val fitted = com.example.util.DocumentImageProcessor.fitCropRectToAspect(
+            current = com.example.util.NormalizedCropRect(0.25f, 0.1f, 0.75f, 0.9f),
+            sourceWidth = 1200,
+            sourceHeight = 1200,
+            targetAspect = id1
+        )
+        val fPx = com.example.util.DocumentImageProcessor.cropRectToPixelBounds(fitted, 1200, 1200)
+        val fRatio = fPx.width().toFloat() / fPx.height().toFloat()
+        assertTrue("Fitted ratio was $fRatio", kotlin.math.abs(fRatio - id1) < 0.03f)
+    }
+
+    @Test
+    fun documentCrop_cropsAndEncryptsVaultedAttachment() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val attachmentsDir = java.io.File(context.filesDir, "attachments").apply { mkdirs() }
+        val sourceFile = java.io.File(attachmentsDir, "test_cedula_src.jpg")
+        val bmp = android.graphics.Bitmap.createBitmap(1000, 1000, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.YELLOW)
+        val baos = java.io.ByteArrayOutputStream()
+        assertTrue(bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, baos))
+        bmp.recycle()
+        com.example.util.VaultCrypto.writeEncryptedFile(sourceFile, baos.toByteArray())
+
+        val sourceUri = android.net.Uri.fromFile(sourceFile).toString()
+        val id1 = com.example.util.DocumentImageProcessor.CEDULA_ASPECT_RATIO
+        val rect = com.example.util.DocumentImageProcessor.centeredAspectCrop(
+            sourceWidth = 1000,
+            sourceHeight = 1000,
+            targetAspect = id1,
+            fillFraction = 0.80f
+        )
+
+        val result = com.example.util.DocumentImageProcessor.cropSavedAttachment(
+            context = context,
+            attachmentUri = sourceUri,
+            displayName = "mi_cedula.jpg",
+            cropRect = rect,
+            enhance = false
+        )
+        assertNotNull(result)
+        val (saved, preview) = result!!
+        val outFile = com.example.util.AttachmentStorageHelper.resolveLocalFile(android.net.Uri.parse(saved.uri))
+        assertNotNull(outFile)
+        assertTrue(outFile!!.exists())
+        assertTrue(com.example.util.VaultCrypto.isEncryptedFile(outFile))
+        assertTrue(saved.displayName.contains("recorte"))
+        val ratio = preview.width.toFloat() / preview.height.toFloat()
+        assertTrue("Cropped preview ratio was $ratio", kotlin.math.abs(ratio - id1) < 0.04f)
+        assertTrue(preview.width < 1000 && preview.height < 1000)
+
+        outFile.delete()
+        sourceFile.delete()
+        Unit
+    }
 }

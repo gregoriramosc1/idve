@@ -98,7 +98,9 @@ import com.example.data.kyc.KycRecord
 import com.example.data.kyc.KycStatus
 import com.example.data.kyc.evaluateKycEligibility
 import com.example.data.model.DigitalDocument
+import com.example.ui.components.DocumentCropDialog
 import com.example.ui.i18n.LocalAppStrings
+import com.example.util.DocumentImageProcessor
 import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.IdgitalNavy
 import com.example.ui.theme.IdgitalNavySoft
@@ -185,6 +187,9 @@ fun KycVerificationScreen(
     var showCedulaSourceDialog by remember { mutableStateOf(false) }
     var pendingCedulaCaptureUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraAction by remember { mutableStateOf("selfie") }
+    var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingCropDoc by remember { mutableStateOf<DigitalDocument?>(null) }
+    var pendingCropSourceUri by remember { mutableStateOf<String?>(null) }
 
     // Load Cédula portrait preview when a readable attachment exists.
     LaunchedEffect(eligibility.cedulaDoc?.id, eligibility.cedulaDoc?.attachmentUri, eligibility.cedulaHasReadablePhoto) {
@@ -263,8 +268,71 @@ fun KycVerificationScreen(
                 attachmentUri = persisted.uri,
                 mimeType = persisted.mimeType
             )
+            val editableBmp = DocumentImageProcessor.loadBitmapForEditing(
+                context = context,
+                attachmentUri = persisted.uri
+            )
             isUpdatingCedula = false
+            if (editableBmp != null) {
+                pendingCropDoc = updatedDoc
+                pendingCropSourceUri = persisted.uri
+                pendingCropBitmap = editableBmp
+            }
         }
+    }
+
+    val activeKycCropBitmap = pendingCropBitmap
+    val activeKycCropDoc = pendingCropDoc
+    val activeKycCropSourceUri = pendingCropSourceUri
+    if (activeKycCropBitmap != null && activeKycCropDoc != null && activeKycCropSourceUri != null) {
+        DocumentCropDialog(
+            bitmap = activeKycCropBitmap,
+            isCedula = true,
+            initialModeAuto = false,
+            onApply = { rect ->
+                pendingCropBitmap = null
+                pendingCropDoc = null
+                pendingCropSourceUri = null
+                scope.launch {
+                    isUpdatingCedula = true
+                    val cropped = DocumentImageProcessor.cropSavedAttachment(
+                        context = context,
+                        attachmentUri = activeKycCropSourceUri,
+                        displayName = activeKycCropDoc.attachmentName,
+                        cropRect = rect,
+                        enhance = false
+                    )
+                    if (cropped != null) {
+                        val (saved, preview) = cropped
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val oldFile = AttachmentStorageHelper.resolveLocalFile(Uri.parse(activeKycCropSourceUri))
+                                if (oldFile != null && oldFile.exists() &&
+                                    oldFile.absolutePath != AttachmentStorageHelper.resolveLocalFile(Uri.parse(saved.uri))?.absolutePath &&
+                                    AttachmentStorageHelper.isInsideAttachmentsDir(context, oldFile)
+                                ) {
+                                    oldFile.delete()
+                                }
+                            }
+                        }
+                        val croppedDoc = activeKycCropDoc.copy(
+                            attachmentUri = saved.uri,
+                            attachmentName = saved.displayName,
+                            attachmentMimeType = saved.mimeType,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                        onUpdateDocument(croppedDoc)
+                        cedulaBitmap = preview
+                    }
+                    isUpdatingCedula = false
+                }
+            },
+            onDismiss = {
+                pendingCropBitmap = null
+                pendingCropDoc = null
+                pendingCropSourceUri = null
+            }
+        )
     }
 
     val takeCedulaPhotoLauncher = rememberLauncherForActivityResult(

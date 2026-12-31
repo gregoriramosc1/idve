@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -125,6 +126,7 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     onShowMessage: (String) -> Unit = {},
     onUpdateDisplayName: (String) -> Unit = {},
+    countryOfOrigin: String = "",
     kycRecord: KycRecord = KycRecord(),
     onOpenKyc: () -> Unit = {},
 ) {
@@ -327,6 +329,15 @@ fun SettingsScreen(
                             strings.passwordProtectedMasked
                         }
                     )
+
+                    if (countryOfOrigin.isNotBlank()) {
+                        AccountInfoRow(
+                            icon = Icons.Rounded.Public,
+                            label = strings.countryOfOriginLabel,
+                            value = countryOfOrigin,
+                            modifier = Modifier.testTag("settings_account_country")
+                        )
+                    }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -996,10 +1007,11 @@ private fun SettingsAvatarFallback(initial: String) {
 private fun AccountInfoRow(
     icon: ImageVector,
     label: String,
-    value: String
+    value: String,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {

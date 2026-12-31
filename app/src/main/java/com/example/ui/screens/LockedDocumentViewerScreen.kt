@@ -411,6 +411,9 @@ fun LockedDocumentViewerScreen(
                     ) {
                         DetailRow(strings.documentNumberLabel, document.documentNumber, mono = true)
                         DetailRow(strings.holderNameLabel, document.holderName)
+                        if (document.isForeignCedula && document.countryOfOrigin.isNotBlank()) {
+                            DetailRow(strings.countryOfOriginLabel, document.countryOfOrigin)
+                        }
                         DetailRow(strings.issuerLabel, document.issuer)
                         if (document.issueDate.isNotBlank()) DetailRow(strings.issueDateLabel, document.issueDate, mono = true)
                         if (document.parsedCategory == com.example.data.model.DocumentCategory.RIF) {

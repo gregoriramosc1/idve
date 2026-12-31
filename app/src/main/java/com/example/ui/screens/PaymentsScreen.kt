@@ -864,18 +864,22 @@ private fun PaymentMethodFullCard(
             ) {
                 if (method.phoneNumber.isNotBlank()) {
                     CopyDataChip(label = method.phoneNumber) {
-                        ShareHelper.copyToClipboard(context, strings.phoneLabel, method.phoneNumber, strings.copied)
+                        val cleanPhone = ShareHelper.digitsOnly(method.phoneNumber).ifBlank { method.phoneNumber }
+                        ShareHelper.copyToClipboard(context, strings.phoneLabel, cleanPhone, strings.copied)
                     }
                 }
                 CopyDataChip(label = method.taxId) {
-                    ShareHelper.copyToClipboard(context, strings.taxIdLabel, method.taxId, strings.copied)
+                    val cleanTaxId = ShareHelper.digitsOnly(method.taxId).ifBlank { method.taxId }
+                    ShareHelper.copyToClipboard(context, strings.taxIdLabel, cleanTaxId, strings.copied)
                 }
                 CopyDataChip(label = method.bankCode) {
-                    ShareHelper.copyToClipboard(context, strings.bankLabel, method.bankCode, strings.copied)
+                    val cleanBank = ShareHelper.digitsOnly(method.bankCode).ifBlank { method.bankCode }
+                    ShareHelper.copyToClipboard(context, strings.bankLabel, cleanBank, strings.copied)
                 }
                 if (method.accountNumber.isNotBlank()) {
                     CopyDataChip(label = method.accountNumber.takeLast(8).let { "••••$it" }) {
-                        ShareHelper.copyToClipboard(context, strings.accountNumberLabel, method.accountNumber, strings.copied)
+                        val cleanAccount = ShareHelper.digitsOnly(method.accountNumber).ifBlank { method.accountNumber }
+                        ShareHelper.copyToClipboard(context, strings.accountNumberLabel, cleanAccount, strings.copied)
                     }
                 }
             }

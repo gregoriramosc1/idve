@@ -26,23 +26,29 @@ enum class ShareTarget(val packageNames: List<String>) {
 
 object ShareHelper {
 
+    fun digitsOnly(raw: String): String = raw.filter { it.isDigit() }
+
     fun formatPaymentMethodText(method: PaymentMethod, amountVes: Double? = null): String {
         return buildString {
             if (method.parsedType == PaymentMethodType.PAGO_MOVIL) {
-                appendLine("📲 *Datos de Pago Móvil — iDve*")
-                appendLine("Banco: ${method.bankCode} - ${method.bankName}")
-                if (method.phoneNumber.isNotBlank()) appendLine("Teléfono: ${method.phoneNumber}")
-                appendLine("Cédula/RIF: ${method.taxId}")
-                appendLine("Titular: ${method.holderName}")
+                val bankCode = digitsOnly(method.bankCode)
+                val taxIdDigits = digitsOnly(method.taxId)
+                val phoneDigits = digitsOnly(method.phoneNumber)
+                if (bankCode.isNotBlank()) appendLine(bankCode)
+                if (taxIdDigits.isNotBlank()) appendLine(taxIdDigits)
+                if (phoneDigits.isNotBlank()) appendLine(phoneDigits)
+                if (amountVes != null && amountVes > 0.0) {
+                    appendLine(String.format(Locale.US, "%.2f", amountVes))
+                }
             } else {
                 appendLine("🏦 *Datos de Transferencia — iDve*")
                 appendLine("Banco: ${method.bankCode} - ${method.bankName}")
-                if (method.accountNumber.isNotBlank()) appendLine("Cuenta: ${method.accountNumber}")
+                if (method.accountNumber.isNotBlank()) appendLine("Cuenta: ${digitsOnly(method.accountNumber).ifBlank { method.accountNumber }}")
                 appendLine("Cédula/RIF: ${method.taxId}")
                 appendLine("Titular: ${method.holderName}")
-            }
-            if (amountVes != null && amountVes > 0.0) {
-                appendLine("Monto: Bs. ${String.format(Locale.US, "%.2f", amountVes)}")
+                if (amountVes != null && amountVes > 0.0) {
+                    appendLine("Monto: Bs. ${String.format(Locale.US, "%.2f", amountVes)}")
+                }
             }
         }.trim()
     }
@@ -71,6 +77,9 @@ object ShareHelper {
             appendLine("Documento: ${doc.title}")
             appendLine("Número: ${doc.documentNumber}")
             appendLine("Titular: ${doc.holderName}")
+            if (doc.isForeignCedula && doc.countryOfOrigin.isNotBlank()) {
+                appendLine("País de procedencia: ${doc.countryOfOrigin}")
+            }
             appendLine("Emisor: ${doc.issuer}")
             if (doc.issueDate.isNotBlank()) appendLine("Emisión: ${doc.issueDate}")
             if (doc.parsedCategory == com.example.data.model.DocumentCategory.RIF ||

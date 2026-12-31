@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DriveEta
@@ -95,6 +96,7 @@ import com.example.data.model.DocumentAccent
 import com.example.data.model.DocumentCategory
 import com.example.ui.components.CEDULA_PREFIXES
 import com.example.ui.components.DocumentCredentialCard
+import com.example.ui.components.DocumentCropDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.EntityLogoBadge
 import com.example.ui.components.PrefixIdInput
@@ -576,6 +578,7 @@ fun DocumentEditorBottomSheet(
         )
     }
     var verificationUrl by remember { mutableStateOf(initial?.verificationUrl.orEmpty()) }
+    var countryOfOrigin by remember { mutableStateOf(initial?.countryOfOrigin.orEmpty()) }
     var notes by remember { mutableStateOf(initial?.notes.orEmpty()) }
     var locked by remember { mutableStateOf(initial?.locked ?: defaultLocked) }
     var accent by remember { mutableStateOf(initial?.parsedAccent ?: category.defaultAccent) }
@@ -600,6 +603,86 @@ fun DocumentEditorBottomSheet(
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingConsentUri by remember { mutableStateOf<Uri?>(null) }
     var showAiConsentDialog by remember { mutableStateOf(false) }
+    var cropDialogBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var cropSourceUri by remember { mutableStateOf<String?>(null) }
+
+    fun openCropDialog() {
+        val targetUri = originalAttachment?.uri ?: attachmentUri ?: return
+        scope.launch {
+            isSavingAttachment = true
+            attachmentError = null
+            val bmp = DocumentImageProcessor.loadBitmapForEditing(context, targetUri)
+            isSavingAttachment = false
+            if (bmp != null) {
+                cropSourceUri = targetUri
+                cropDialogBitmap = bmp
+            } else {
+                attachmentError = strings.attachmentSaveError
+            }
+        }
+    }
+
+    val activeCropBitmap = cropDialogBitmap
+    if (activeCropBitmap != null) {
+        DocumentCropDialog(
+            bitmap = activeCropBitmap,
+            isCedula = category == DocumentCategory.CEDULA,
+            initialModeAuto = category != DocumentCategory.CEDULA,
+            onApply = { rect ->
+                val srcUri = cropSourceUri ?: attachmentUri
+                cropDialogBitmap = null
+                cropSourceUri = null
+                if (!srcUri.isNullOrBlank()) {
+                    scope.launch {
+                        isSavingAttachment = true
+                        attachmentError = null
+                        val cropped = DocumentImageProcessor.cropSavedAttachment(
+                            context = context,
+                            attachmentUri = srcUri,
+                            displayName = attachmentName,
+                            cropRect = rect,
+                            enhance = false
+                        )
+                        isSavingAttachment = false
+                        if (cropped != null) {
+                            val (saved, preview) = cropped
+                            if (originalAttachment == null) {
+                                originalAttachment = com.example.util.PersistedAttachment(
+                                    uri = srcUri,
+                                    displayName = attachmentName ?: "original.jpg",
+                                    mimeType = attachmentMime ?: "image/jpeg",
+                                    isPdf = false,
+                                    savedLocally = true
+                                )
+                            }
+                            if (originalPreviewBitmap == null) {
+                                originalPreviewBitmap = DocumentImageProcessor.loadBitmapForEditing(
+                                    context = context,
+                                    attachmentUri = srcUri,
+                                    maxEdge = 720
+                                )
+                            }
+                            croppedAttachment = saved
+                            croppedPreviewBitmap = preview
+                            scannedPreviewBitmap = preview
+                            attachmentUri = saved.uri
+                            attachmentMime = saved.mimeType
+                            attachmentName = saved.displayName
+                            scanWasCropped = true
+                            showingOriginalScan = false
+                            scannedBadgeText = "${strings.crop.manualBadge} · ${preview.width}×${preview.height} px"
+                        } else {
+                            attachmentError = strings.attachmentSaveError
+                        }
+                    }
+                }
+            },
+            onDismiss = {
+                cropDialogBitmap = null
+                cropSourceUri = null
+            }
+        )
+    }
 
     fun executeAiScan(uri: Uri) {
         scope.launch {
@@ -688,6 +771,11 @@ fun DocumentEditorBottomSheet(
                     val (p, d) = parsePrefixedId(scanned.documentNumber, CEDULA_PREFIXES, "V")
                     idPrefix = p
                     idDigits = d
+                    countryOfOrigin = if (p == "E") {
+                        scanned.nationality.ifBlank {
+                            com.example.data.model.extractForeignCountryFromNotes(scanned.notes)
+                        }
+                    } else ""
                 } else {
                     if (scanned.expiryDate.isNotBlank()) expiryDate = scanned.expiryDate
                     if (scanned.documentNumber.isNotBlank()) rawNumber = scanned.documentNumber
@@ -795,6 +883,14 @@ fun DocumentEditorBottomSheet(
                     attachmentUri = persisted.uri
                     attachmentMime = persisted.mimeType
                     attachmentName = persisted.displayName
+                    scannedPreviewBitmap = null
+                    croppedPreviewBitmap = null
+                    originalPreviewBitmap = null
+                    croppedAttachment = null
+                    originalAttachment = null
+                    showingOriginalScan = false
+                    scanWasCropped = false
+                    scannedBadgeText = null
                 } else {
                     attachmentError = strings.attachmentSaveError
                 }
@@ -814,14 +910,29 @@ fun DocumentEditorBottomSheet(
                 val persisted = withContext(Dispatchers.IO) {
                     AttachmentStorageHelper.persistAttachmentLocally(context, uri, name, mime)
                 }
-                isSavingAttachment = false
                 if (persisted != null) {
                     attachmentUri = persisted.uri
                     attachmentMime = persisted.mimeType
                     attachmentName = persisted.displayName
+                    originalAttachment = persisted
+                    croppedAttachment = null
+                    croppedPreviewBitmap = null
+                    scanWasCropped = false
+                    showingOriginalScan = false
+                    val preview = DocumentImageProcessor.loadBitmapForEditing(
+                        context = context,
+                        attachmentUri = persisted.uri,
+                        maxEdge = 720
+                    )
+                    originalPreviewBitmap = preview
+                    scannedPreviewBitmap = preview
+                    scannedBadgeText = preview?.let {
+                        "${strings.attachmentImageLabel} · ${it.width}×${it.height} px"
+                    }
                 } else {
                     attachmentError = strings.attachmentSaveError
                 }
+                isSavingAttachment = false
             }
         }
     }
@@ -1160,13 +1271,29 @@ fun DocumentEditorBottomSheet(
                 PrefixIdInput(
                     prefixes = activePrefixes,
                     selectedPrefix = if (idPrefix in activePrefixes) idPrefix else "V",
-                    onPrefixChange = { idPrefix = it },
+                    onPrefixChange = {
+                        idPrefix = it
+                        if (it != "E") countryOfOrigin = ""
+                    },
                     numberValue = idDigits,
                     onNumberChange = { idDigits = it; showError = false },
                     label = strings.documentNumberLabel,
                     placeholder = if (category == DocumentCategory.RIF) "123456789" else "20123456",
                     inputTestTag = "doc_number_input"
                 )
+                if (category == DocumentCategory.CEDULA && idPrefix == "E") {
+                    OutlinedTextField(
+                        value = countryOfOrigin,
+                        onValueChange = { countryOfOrigin = it.take(50); showError = false },
+                        label = { Text(strings.countryOfOriginLabel) },
+                        placeholder = { Text(strings.countryOfOriginPlaceholder) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("doc_country_of_origin_input")
+                    )
+                }
             } else {
                 OutlinedTextField(
                     value = rawNumber,
@@ -1376,6 +1503,19 @@ fun DocumentEditorBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
+                                onClick = { openCropDialog() },
+                                enabled = !isSavingAttachment && !attachmentUri.isNullOrBlank(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("scan_crop_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.crop.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
                                 onClick = {
                                     val currentUri = attachmentUri ?: return@OutlinedButton
                                     scope.launch {
@@ -1406,7 +1546,7 @@ fun DocumentEditorBottomSheet(
                                 enabled = !isSavingAttachment && !attachmentUri.isNullOrBlank(),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("scan_rotate_button"),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
@@ -1414,70 +1554,97 @@ fun DocumentEditorBottomSheet(
                                 Spacer(Modifier.width(4.dp))
                                 Text("Girar 90°", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            if (scanWasCropped && originalAttachment != null && croppedAttachment != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        showingOriginalScan = !showingOriginalScan
-                                        if (showingOriginalScan) {
-                                            scannedPreviewBitmap = originalPreviewBitmap
-                                            originalAttachment?.let { orig ->
-                                                attachmentUri = orig.uri
-                                                attachmentMime = orig.mimeType
-                                                attachmentName = orig.displayName
-                                            }
-                                        } else {
-                                            scannedPreviewBitmap = croppedPreviewBitmap
-                                            croppedAttachment?.let { crop ->
-                                                attachmentUri = crop.uri
-                                                attachmentMime = crop.mimeType
-                                                attachmentName = crop.displayName
-                                            }
+                        }
+                        if (scanWasCropped && originalAttachment != null && croppedAttachment != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    showingOriginalScan = !showingOriginalScan
+                                    if (showingOriginalScan) {
+                                        scannedPreviewBitmap = originalPreviewBitmap
+                                        originalAttachment?.let { orig ->
+                                            attachmentUri = orig.uri
+                                            attachmentMime = orig.mimeType
+                                            attachmentName = orig.displayName
                                         }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("scan_toggle_original_button"),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text(
-                                        text = if (showingOriginalScan) "Ver recorte" else "Ver original",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                    } else {
+                                        scannedPreviewBitmap = croppedPreviewBitmap
+                                        croppedAttachment?.let { crop ->
+                                            attachmentUri = crop.uri
+                                            attachmentMime = crop.mimeType
+                                            attachmentName = crop.displayName
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("scan_toggle_original_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = if (showingOriginalScan) "Ver recorte" else "Ver original",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
             } else if (!currentAttachmentName.isNullOrBlank()) {
+                val isImageAttachment = attachmentMime?.startsWith("image/", ignoreCase = true) == true ||
+                    currentAttachmentName.lowercase().let {
+                        it.endsWith(".jpg") || it.endsWith(".jpeg") || it.endsWith(".png") || it.endsWith(".webp")
+                    }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = currentAttachmentName,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = {
-                            attachmentUri = null
-                            attachmentName = null
-                            attachmentMime = null
-                            attachmentError = null
-                        }) {
-                            Text(strings.removeAttachment)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = currentAttachmentName,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    attachmentUri = null
+                                    attachmentName = null
+                                    attachmentMime = null
+                                    attachmentError = null
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(strings.removeAttachment)
+                            }
+                        }
+                        if (isImageAttachment && !attachmentUri.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = { openCropDialog() },
+                                enabled = !isSavingAttachment,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("attachment_crop_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.crop.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -1586,6 +1753,11 @@ fun DocumentEditorBottomSheet(
                         val qr = verificationUrl.trim().ifBlank {
                             "IDVE|${category.name}|$finalNumber|$finalHolder|${issuer.trim()}|$dateForQr"
                         }
+                        val finalNotes = if (category == DocumentCategory.CEDULA && idPrefix == "E") {
+                            com.example.data.model.upsertCountryOfOriginInNotes(notes.trim(), countryOfOrigin)
+                        } else {
+                            notes.trim()
+                        }
                         onSave(
                             DigitalDocument(
                                 id = initial?.id.orEmpty(),
@@ -1599,7 +1771,7 @@ fun DocumentEditorBottomSheet(
                                 lastUpdatedDate = finalUpdated,
                                 verificationUrl = verificationUrl.trim(),
                                 qrPayload = qr,
-                                notes = notes.trim(),
+                                notes = finalNotes,
                                 attachmentUri = attachmentUri,
                                 attachmentName = attachmentName,
                                 attachmentMimeType = attachmentMime,

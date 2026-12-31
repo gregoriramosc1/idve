@@ -30,6 +30,27 @@ data class DocumentQuad(
     val bottomLeft: PointF
 )
 
+data class NormalizedCropRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+) {
+    val width: Float get() = (right - left).coerceAtLeast(0f)
+    val height: Float get() = (bottom - top).coerceAtLeast(0f)
+
+    companion object {
+        val FULL = NormalizedCropRect(0f, 0f, 1f, 1f)
+    }
+}
+
+enum class CropCorner {
+    TOP_LEFT,
+    TOP_RIGHT,
+    BOTTOM_LEFT,
+    BOTTOM_RIGHT
+}
+
 data class ProcessedDocumentScan(
     val persistedAttachment: PersistedAttachment?,
     val originalAttachment: PersistedAttachment?,
@@ -57,6 +78,9 @@ object DocumentImageProcessor {
     private const val MAX_AI_EDGE = 1600
     private const val MAX_PREVIEW_EDGE = 720
     private const val JPEG_QUALITY = 95
+
+    /** Standard ISO/IEC 7810 ID-1 card ratio (85.6 × 53.98 mm), used by Venezuelan Cédula. */
+    const val CEDULA_ASPECT_RATIO: Float = 85.6f / 53.98f
 
     suspend fun processScannedDocument(
         context: Context,
@@ -151,6 +175,296 @@ object DocumentImageProcessor {
             runCatching { bmp.recycle() }
             null
         }
+    }
+
+    /**
+     * Loads a saved (encrypted or content://) image into a display-safe Bitmap for manual cropping.
+     */
+    suspend fun loadBitmapForEditing(
+        context: Context,
+        attachmentUri: String,
+        maxEdge: Int = MAX_AI_EDGE
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val uri = runCatching { Uri.parse(attachmentUri) }.getOrNull() ?: return@withContext null
+        decodeHighResBitmap(context, uri, maxEdge)
+    }
+
+    /**
+     * Crops a saved image using normalized [0..1] coordinates, optionally applies gentle OCR-safe
+     * enhancement, encrypts and saves the result in the local vault, and returns (attachment, preview).
+     */
+    suspend fun cropSavedAttachment(
+        context: Context,
+        attachmentUri: String,
+        displayName: String?,
+        cropRect: NormalizedCropRect,
+        enhance: Boolean = false
+    ): Pair<PersistedAttachment, Bitmap>? = withContext(Dispatchers.IO) {
+        val uri = runCatching { Uri.parse(attachmentUri) }.getOrNull() ?: return@withContext null
+        val source = decodeHighResBitmap(context, uri, MAX_DECODE_EDGE) ?: return@withContext null
+        try {
+            val px = cropRectToPixelBounds(cropRect, source.width, source.height)
+            val cropped = if (px.left == 0 && px.top == 0 && px.width() == source.width && px.height() == source.height) {
+                source
+            } else {
+                Bitmap.createBitmap(source, px.left, px.top, px.width(), px.height())
+            }
+            val polished = if (enhance) enhanceDocumentQuality(cropped) else cropped
+            if (polished !== cropped && cropped !== source) cropped.recycle()
+            val finalBmp = scaleDownIfNeeded(polished, MAX_SAVED_EDGE)
+            if (finalBmp !== polished && polished !== source) polished.recycle()
+
+            val saved = saveHighQualityJpeg(context, finalBmp, displayName, suffix = "recorte")
+                ?: run {
+                    if (finalBmp !== source) finalBmp.recycle()
+                    source.recycle()
+                    return@withContext null
+                }
+            val preview = scaleDownIfNeeded(finalBmp, MAX_PREVIEW_EDGE).let {
+                if (it === finalBmp) it.copy(it.config ?: Bitmap.Config.ARGB_8888, false) else it
+            }
+            if (finalBmp !== source) finalBmp.recycle()
+            source.recycle()
+            saved to preview
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed cropping saved attachment: ${e.javaClass.simpleName}")
+            runCatching { source.recycle() }
+            null
+        }
+    }
+
+    /**
+     * Clamps a normalized crop rectangle strictly inside [0f..1f] while guaranteeing minimum size.
+     */
+    fun clampNormalizedCrop(
+        rect: NormalizedCropRect,
+        minSize: Float = 0.12f
+    ): NormalizedCropRect {
+        val safeMin = minSize.coerceIn(0.02f, 0.95f)
+        var l = min(rect.left, rect.right).coerceIn(0f, 1f - safeMin)
+        var t = min(rect.top, rect.bottom).coerceIn(0f, 1f - safeMin)
+        var r = max(rect.left, rect.right).coerceIn(l + safeMin, 1f)
+        var b = max(rect.top, rect.bottom).coerceIn(t + safeMin, 1f)
+        if (r - l < safeMin) {
+            l = (r - safeMin).coerceAtLeast(0f)
+            r = (l + safeMin).coerceAtMost(1f)
+        }
+        if (b - t < safeMin) {
+            t = (b - safeMin).coerceAtLeast(0f)
+            b = (t + safeMin).coerceAtMost(1f)
+        }
+        return NormalizedCropRect(l, t, r, b)
+    }
+
+    /**
+     * Returns a centered normalized crop box whose pixel aspect ratio matches [targetAspect]
+     * (defaulting to ISO ID-1 Cédula proportions 85.6 × 53.98 mm ≈ 1.586:1).
+     */
+    fun centeredAspectCrop(
+        sourceWidth: Int,
+        sourceHeight: Int,
+        targetAspect: Float = CEDULA_ASPECT_RATIO,
+        fillFraction: Float = 0.90f
+    ): NormalizedCropRect {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || targetAspect <= 0f) {
+            return NormalizedCropRect.FULL
+        }
+        val safeFill = fillFraction.coerceIn(0.25f, 1f)
+        val sourceAspect = sourceWidth.toFloat() / sourceHeight.toFloat()
+        val normW: Float
+        val normH: Float
+        if (sourceAspect >= targetAspect) {
+            // Source is wider than target aspect: constrain by height
+            normH = safeFill
+            normW = (normH * targetAspect / sourceAspect).coerceIn(0.12f, 1f)
+        } else {
+            // Source is taller than target aspect: constrain by width
+            normW = safeFill
+            normH = (normW * sourceAspect / targetAspect).coerceIn(0.12f, 1f)
+        }
+        val left = (1f - normW) * 0.5f
+        val top = (1f - normH) * 0.5f
+        return clampNormalizedCrop(NormalizedCropRect(left, top, left + normW, top + normH))
+    }
+
+    /**
+     * Adapts an existing crop box around its center to match [targetAspect] in pixel space.
+     */
+    fun fitCropRectToAspect(
+        current: NormalizedCropRect,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        targetAspect: Float = CEDULA_ASPECT_RATIO
+    ): NormalizedCropRect {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || targetAspect <= 0f) {
+            return clampNormalizedCrop(current)
+        }
+        val cx = (current.left + current.right) * 0.5f
+        val cy = (current.top + current.bottom) * 0.5f
+        val sourceAspect = sourceWidth.toFloat() / sourceHeight.toFloat()
+
+        // Pixel-space current dimensions
+        var pxW = current.width * sourceWidth
+        var pxH = current.height * sourceHeight
+        if (pxW <= 0f || pxH <= 0f) return centeredAspectCrop(sourceWidth, sourceHeight, targetAspect)
+
+        // Preserve roughly the same diagonal area while fitting target aspect
+        val area = pxW * pxH
+        pxW = sqrt(area * targetAspect)
+        pxH = pxW / targetAspect
+
+        // Scale down if larger than the image
+        val maxScale = min(sourceWidth.toFloat() / pxW, sourceHeight.toFloat() / pxH)
+        if (maxScale < 1f) {
+            pxW *= maxScale
+            pxH *= maxScale
+        }
+        // Keep aspect exact within [0..1]
+        val wNorm = (pxW / sourceWidth).coerceIn(0.12f, 1f)
+        val hNorm = (wNorm * sourceAspect / targetAspect).coerceIn(0.12f, 1f)
+        val finalW = if (hNorm >= 1f) (targetAspect / sourceAspect).coerceAtMost(1f) else wNorm
+        val finalH = if (hNorm >= 1f) 1f else hNorm
+
+        val left = (cx - finalW * 0.5f).coerceIn(0f, 1f - finalW)
+        val top = (cy - finalH * 0.5f).coerceIn(0f, 1f - finalH)
+        return NormalizedCropRect(left, top, left + finalW, top + finalH)
+    }
+
+    /**
+     * Moves a normalized crop rectangle by (dxNorm, dyNorm) without changing its dimensions.
+     */
+    fun moveCropRect(
+        current: NormalizedCropRect,
+        dxNorm: Float,
+        dyNorm: Float
+    ): NormalizedCropRect {
+        val w = current.width.coerceIn(0.05f, 1f)
+        val h = current.height.coerceIn(0.05f, 1f)
+        val newLeft = (current.left + dxNorm).coerceIn(0f, 1f - w)
+        val newTop = (current.top + dyNorm).coerceIn(0f, 1f - h)
+        return NormalizedCropRect(newLeft, newTop, newLeft + w, newTop + h)
+    }
+
+    /**
+     * Resizes a normalized crop rectangle by dragging one corner while keeping the opposite corner
+     * anchored. When [lockedAspect] is non-null, preserves that exact pixel aspect ratio.
+     */
+    fun resizeCropRect(
+        current: NormalizedCropRect,
+        corner: CropCorner,
+        newXNorm: Float,
+        newYNorm: Float,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        lockedAspect: Float? = null,
+        minSizeNorm: Float = 0.16f
+    ): NormalizedCropRect {
+        val clampedX = newXNorm.coerceIn(0f, 1f)
+        val clampedY = newYNorm.coerceIn(0f, 1f)
+        val safeMin = minSizeNorm.coerceIn(0.05f, 0.8f)
+
+        if (lockedAspect == null || sourceWidth <= 0 || sourceHeight <= 0 || lockedAspect <= 0f) {
+            return when (corner) {
+                CropCorner.TOP_LEFT -> NormalizedCropRect(
+                    left = clampedX.coerceIn(0f, current.right - safeMin),
+                    top = clampedY.coerceIn(0f, current.bottom - safeMin),
+                    right = current.right,
+                    bottom = current.bottom
+                )
+                CropCorner.TOP_RIGHT -> NormalizedCropRect(
+                    left = current.left,
+                    top = clampedY.coerceIn(0f, current.bottom - safeMin),
+                    right = clampedX.coerceIn(current.left + safeMin, 1f),
+                    bottom = current.bottom
+                )
+                CropCorner.BOTTOM_LEFT -> NormalizedCropRect(
+                    left = clampedX.coerceIn(0f, current.right - safeMin),
+                    top = current.top,
+                    right = current.right,
+                    bottom = clampedY.coerceIn(current.top + safeMin, 1f)
+                )
+                CropCorner.BOTTOM_RIGHT -> NormalizedCropRect(
+                    left = current.left,
+                    top = current.top,
+                    right = clampedX.coerceIn(current.left + safeMin, 1f),
+                    bottom = clampedY.coerceIn(current.top + safeMin, 1f)
+                )
+            }
+        }
+
+        // Fixed pixel aspect ratio resize anchored at the opposite corner
+        val anchorX = when (corner) {
+            CropCorner.TOP_LEFT, CropCorner.BOTTOM_LEFT -> current.right
+            CropCorner.TOP_RIGHT, CropCorner.BOTTOM_RIGHT -> current.left
+        }
+        val anchorY = when (corner) {
+            CropCorner.TOP_LEFT, CropCorner.TOP_RIGHT -> current.bottom
+            CropCorner.BOTTOM_LEFT, CropCorner.BOTTOM_RIGHT -> current.top
+        }
+        val maxW = when (corner) {
+            CropCorner.TOP_LEFT, CropCorner.BOTTOM_LEFT -> anchorX
+            CropCorner.TOP_RIGHT, CropCorner.BOTTOM_RIGHT -> 1f - anchorX
+        }
+        val maxH = when (corner) {
+            CropCorner.TOP_LEFT, CropCorner.TOP_RIGHT -> anchorY
+            CropCorner.BOTTOM_LEFT, CropCorner.BOTTOM_RIGHT -> 1f - anchorY
+        }
+
+        val sourceAspect = sourceWidth.toFloat() / sourceHeight.toFloat()
+        // wNorm / hNorm = lockedAspect / sourceAspect
+        val normRatio = lockedAspect / sourceAspect
+        val maxWByH = maxH * normRatio
+        val effectiveMaxW = min(maxW, maxWByH).coerceAtLeast(0.05f)
+        val effectiveMinW = min(effectiveMaxW, max(safeMin, safeMin * normRatio))
+
+        val rawW = abs(clampedX - anchorX)
+        val rawWFromY = abs(clampedY - anchorY) * normRatio
+        val chosenW = max(rawW, rawWFromY).coerceIn(effectiveMinW, effectiveMaxW)
+        val chosenH = (chosenW / normRatio).coerceIn(0.02f, maxH)
+
+        return when (corner) {
+            CropCorner.TOP_LEFT -> NormalizedCropRect(anchorX - chosenW, anchorY - chosenH, anchorX, anchorY)
+            CropCorner.TOP_RIGHT -> NormalizedCropRect(anchorX, anchorY - chosenH, anchorX + chosenW, anchorY)
+            CropCorner.BOTTOM_LEFT -> NormalizedCropRect(anchorX - chosenW, anchorY, anchorX, anchorY + chosenH)
+            CropCorner.BOTTOM_RIGHT -> NormalizedCropRect(anchorX, anchorY, anchorX + chosenW, anchorY + chosenH)
+        }
+    }
+
+    /**
+     * Converts a normalized [0..1] crop rectangle to safe integer pixel bounds within [sourceWidth]x[sourceHeight].
+     */
+    fun cropRectToPixelBounds(
+        rect: NormalizedCropRect,
+        sourceWidth: Int,
+        sourceHeight: Int
+    ): android.graphics.Rect {
+        val w = sourceWidth.coerceAtLeast(1)
+        val h = sourceHeight.coerceAtLeast(1)
+        val minPxW = min(16, w)
+        val minPxH = min(16, h)
+
+        val l = (rect.left.coerceIn(0f, 1f) * w).roundToInt().coerceIn(0, w - minPxW)
+        val t = (rect.top.coerceIn(0f, 1f) * h).roundToInt().coerceIn(0, h - minPxH)
+        val r = (rect.right.coerceIn(0f, 1f) * w).roundToInt().coerceIn(l + minPxW, w)
+        val b = (rect.bottom.coerceIn(0f, 1f) * h).roundToInt().coerceIn(t + minPxH, h)
+        return android.graphics.Rect(l, t, r, b)
+    }
+
+    /**
+     * Detects the document bounding box and normalizes it into [0f..1f] coordinates.
+     * Returns null when the edges are ambiguous or the frame is already tightly cropped.
+     */
+    fun detectNormalizedDocumentRect(source: Bitmap): NormalizedCropRect? {
+        val r = detectDocumentRect(source) ?: return null
+        if (source.width <= 0 || source.height <= 0) return null
+        return clampNormalizedCrop(
+            NormalizedCropRect(
+                left = r.left.toFloat() / source.width.toFloat(),
+                top = r.top.toFloat() / source.height.toFloat(),
+                right = r.right.toFloat() / source.width.toFloat(),
+                bottom = r.bottom.toFloat() / source.height.toFloat()
+            )
+        )
     }
 
     /**
