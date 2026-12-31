@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Language
@@ -122,6 +124,7 @@ fun SettingsScreen(
     onRemovePin: () -> Unit,
     onSignOut: () -> Unit,
     onShowMessage: (String) -> Unit = {},
+    onUpdateDisplayName: (String) -> Unit = {},
     kycRecord: KycRecord = KycRecord(),
     onOpenKyc: () -> Unit = {},
 ) {
@@ -132,6 +135,7 @@ fun SettingsScreen(
     val isSpanish = activeLang == AppLanguage.ES
 
     var showPinDialog by remember { mutableStateOf(false) }
+    var showEditNameDialog by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showGooglePasswordInfoDialog by remember { mutableStateOf(false) }
     var isSendingReset by remember { mutableStateOf(false) }
@@ -243,14 +247,39 @@ fun SettingsScreen(
                             SettingsAvatarFallback(initial)
                         }
 
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = userDisplayName.ifBlank { userEmail },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClickLabel = strings.editNameAction) {
+                                        showEditNameDialog = true
+                                    }
+                                    .testTag("settings_edit_name_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = userDisplayName.ifBlank { userEmail },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_account_name")
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = strings.editNameAction,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                             Text(
                                 text = userEmail,
                                 style = MaterialTheme.typography.bodySmall,
@@ -845,6 +874,57 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showEditNameDialog) {
+        var nameInput by remember(showEditNameDialog, userDisplayName) {
+            mutableStateOf(userDisplayName)
+        }
+        var nameError by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showEditNameDialog = false },
+            title = { Text(strings.editNameTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = {
+                            nameInput = it.take(60)
+                            nameError = null
+                        },
+                        label = { Text(strings.editNameLabel) },
+                        singleLine = true,
+                        isError = nameError != null,
+                        supportingText = nameError?.let { err -> { Text(err) } },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_name_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cleaned = com.example.data.firebase.sanitizeDisplayName(nameInput)
+                        if (cleaned.length < 2) {
+                            nameError = strings.editNameInvalidError
+                        } else {
+                            onUpdateDisplayName(cleaned)
+                            showEditNameDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_save_name_button")
+                ) {
+                    Text(strings.save)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditNameDialog = false }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
     }
 
     if (showPinDialog) {

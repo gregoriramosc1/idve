@@ -309,6 +309,28 @@ class IdgitalViewModel(
         }
     }
 
+    fun updateDisplayName(
+        rawName: String,
+        successMsg: String,
+        invalidMsg: String,
+        onUpdated: (String) -> Unit = {}
+    ) {
+        val clean = com.example.data.firebase.sanitizeDisplayName(rawName)
+        if (clean.length < 2) {
+            emitMessage(invalidMsg)
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.updateProfileFields(currentUserId, mapOf("displayName" to clean))
+            if (res.isSuccess) {
+                onUpdated(clean)
+                _events.emit(successMsg)
+            } else {
+                _events.emit(res.exceptionOrNull()?.localizedMessage ?: invalidMsg)
+            }
+        }
+    }
+
     fun updateBooleanSetting(field: String, value: Boolean) {
         viewModelScope.launch {
             repository.updateProfileFields(currentUserId, mapOf(field to value))

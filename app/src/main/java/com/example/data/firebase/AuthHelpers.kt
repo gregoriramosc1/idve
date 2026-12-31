@@ -241,6 +241,32 @@ suspend fun verifyAccountPassword(password: String): Result<Boolean> {
     }
 }
 
+fun sanitizeDisplayName(raw: String): String =
+    raw.replace(Regex("[\\u0000-\\u001F\\u007F]"), " ")
+        .trim()
+        .replace(Regex("\\s+"), " ")
+        .take(60)
+
+suspend fun updateUserDisplayName(newDisplayName: String): Result<String> {
+    val clean = sanitizeDisplayName(newDisplayName)
+    if (clean.length < 2) {
+        return Result.failure(IllegalArgumentException("Nombre inválido"))
+    }
+    val user = Firebase.auth.currentUser ?: return Result.success(clean)
+    return try {
+        val updates = UserProfileChangeRequest.Builder()
+            .setDisplayName(clean)
+            .build()
+        user.updateProfile(updates).await()
+        Result.success(clean)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("Auth", "Display name remote update skipped: ${e.javaClass.simpleName}")
+        Result.failure(e)
+    }
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,

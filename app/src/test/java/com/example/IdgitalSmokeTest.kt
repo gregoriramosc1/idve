@@ -14,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.DigitalDocument
@@ -2013,5 +2015,59 @@ class IdgitalSmokeTest {
         assertEquals("", com.example.data.model.sanitizeHttpsUrl("javascript:alert(1)"))
         assertEquals("", com.example.data.model.sanitizeHttpsUrl("http://example.com"))
         assertEquals("https://example.com/verify", com.example.data.model.sanitizeHttpsUrl("https://example.com/verify"))
+    }
+
+    @Test
+    fun sanitizeDisplayName_trimsCollapsesWhitespaceStripsControlCharsAndCapsLength() {
+        assertEquals("Ana María Pérez", com.example.data.firebase.sanitizeDisplayName("  Ana\u0000  María\nPérez  "))
+        assertEquals("", com.example.data.firebase.sanitizeDisplayName("   \u0007\t  "))
+        assertEquals(60, com.example.data.firebase.sanitizeDisplayName("A".repeat(80)).length)
+    }
+
+    @Test
+    fun settingsScreen_editNameButtonOpensDialogValidatesAndSubmits() {
+        var submittedName: String? = null
+        composeRule.setContent {
+            IdgitalTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+                CompositionLocalProvider(LocalAppStrings provides AppLanguage.ES.strings()) {
+                    com.example.ui.screens.SettingsScreen(
+                        userId = "u_edit_name",
+                        userEmail = "usuario@ejemplo.com",
+                        userDisplayName = "usuario",
+                        userPhotoUrl = null,
+                        isGoogleUser = false,
+                        hasPasswordProvider = true,
+                        profile = null,
+                        bcvRates = com.example.data.network.BcvRates(64.5, 69.0, "Ref.", false),
+                        onUpdateTheme = {},
+                        onUpdateLanguage = {},
+                        onUpdateBooleanSetting = { _, _ -> },
+                        onUpdateManualRates = { _, _ -> },
+                        onCreateOrChangePin = {},
+                        onRemovePin = {},
+                        onSignOut = {},
+                        onShowMessage = {},
+                        onUpdateDisplayName = { submittedName = it }
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_edit_name_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_name_input").performTextClearance()
+        composeRule.onNodeWithTag("settings_name_input").performTextInput("A")
+        composeRule.onNodeWithTag("settings_save_name_button").performClick()
+        composeRule.waitForIdle()
+        assertNull(submittedName)
+        composeRule.onNodeWithText(AppLanguage.ES.strings().editNameInvalidError).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_name_input").performTextClearance()
+        composeRule.onNodeWithTag("settings_name_input").performTextInput("  Carlos   Mendoza ")
+        composeRule.onNodeWithTag("settings_save_name_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Carlos Mendoza", submittedName)
     }
 }

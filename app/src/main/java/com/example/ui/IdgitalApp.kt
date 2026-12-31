@@ -102,6 +102,7 @@ import com.example.util.PersistedSession
 import com.example.util.PushNotificationManager
 import com.example.util.ShipmentReminderManager
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.launch
 
 private fun FirebaseUser.toPersistedSession(): PersistedSession = PersistedSession(
     uid = uid,
@@ -131,7 +132,14 @@ fun IdgitalApp(
         val listener = FirebaseAuth.AuthStateListener { auth ->
             val nextUser = auth.currentUser
             if (nextUser != null) {
-                val nextSession = nextUser.toPersistedSession()
+                val rawSession = nextUser.toPersistedSession()
+                val existingLocal = activeSession?.takeIf { it.uid == nextUser.uid }
+                    ?: AppUpdateManager.loadActiveSession(context)?.takeIf { it.uid == nextUser.uid }
+                val nextSession = if (rawSession.displayName.isBlank() && !existingLocal?.displayName.isNullOrBlank()) {
+                    rawSession.copy(displayName = existingLocal!!.displayName)
+                } else {
+                    rawSession
+                }
                 if (activeSession == null) {
                     justSignedInFresh = true
                 }
@@ -176,6 +184,11 @@ fun IdgitalApp(
                 justSignedInFresh = justSignedInFresh,
                 pendingDestinationExtra = pendingDestinationExtra,
                 onConsumeDestinationExtra = onConsumeDestinationExtra,
+                onDisplayNameUpdated = { newName ->
+                    val updated = session.copy(displayName = newName)
+                    AppUpdateManager.saveActiveSession(context, updated)
+                    activeSession = updated
+                },
                 onSignedOut = {
                     justSignedInFresh = false
                     AppUpdateManager.clearActiveSession(context)
@@ -197,6 +210,7 @@ private fun AuthenticatedIdgitalShell(
     justSignedInFresh: Boolean,
     pendingDestinationExtra: String?,
     onConsumeDestinationExtra: () -> Unit,
+    onDisplayNameUpdated: (String) -> Unit,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -804,6 +818,19 @@ private fun AuthenticatedIdgitalShell(
                                         onRemovePin = { viewModel.clearBackupPin() },
                                         onSignOut = { performSignOut() },
                                         onShowMessage = { msg -> viewModel.emitMessage(msg) },
+                                        onUpdateDisplayName = { newName ->
+                                            viewModel.updateDisplayName(
+                                                rawName = newName,
+                                                successMsg = strings.nameUpdatedSuccess,
+                                                invalidMsg = strings.editNameInvalidError,
+                                                onUpdated = { clean ->
+                                                    onDisplayNameUpdated(clean)
+                                                    scope.launch {
+                                                        com.example.data.firebase.updateUserDisplayName(clean)
+                                                    }
+                                                }
+                                            )
+                                        },
                                         kycRecord = kycRecord,
                                         onOpenKyc = { showKycScreen = true }
                                     )
